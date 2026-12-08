@@ -29,6 +29,10 @@ add() { violations+=("$1"); }
 # Every page, newest first: nightly runs plus manual ones can pass 100 in
 # the 90-day window, and a truncated list would read as a shorter history.
 # --paginate runs the --jq per page; `jq -s add` joins the pages' arrays.
+# GraphQL's Deployment.payload is a String that holds the payload JSON-encoded
+# again (a string of a string), so `decoded` unwraps it until it is an object;
+# anything else reads as {}. Decoding once left a string, and indexing it
+# (`.payload.system_path`) failed every run since the check landed.
 # shellcheck disable=SC2016 # $owner/$name/$endCursor are GraphQL variables
 deployments=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
   query($owner: String!, $name: String!, $endCursor: String) {
@@ -39,9 +43,11 @@ deployments=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/
         pageInfo { hasNextPage endCursor }
       }
     }
-  }' --jq '.data.repository.deployments.nodes
+  }' --jq 'def decoded: if type == "string" then (fromjson? // {}) | decoded
+                         elif type == "object" then . else {} end;
+    .data.repository.deployments.nodes
     | map({ts: (.createdAt | fromdateiso8601), rev: .commitOid,
-           state: (.latestStatus.state // "NONE"), payload: ((.payload // "{}") | fromjson? // {})})' |
+           state: (.latestStatus.state // "NONE"), payload: ((.payload // "{}") | decoded)})' |
   jq -s 'add // []')
 
 main=$(gh api "repos/$REPO/commits/main" --jq '{sha: .sha, ts: (.commit.committer.date | fromdateiso8601)}')
