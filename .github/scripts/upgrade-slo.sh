@@ -30,9 +30,14 @@ add() { violations+=("$1"); }
 # the 90-day window, and a truncated list would read as a shorter history.
 # --paginate runs the --jq per page; `jq -s add` joins the pages' arrays.
 # GraphQL's Deployment.payload is a String that holds the payload JSON-encoded
-# again (a string of a string), so `decoded` unwraps it until it is an object;
-# anything else reads as {}. Decoding once left a string, and indexing it
-# (`.payload.system_path`) failed every run since the check landed.
+# again (a string of a string; REST returns the same payload as an object), so
+# `decoded` unwraps it until it is an object; anything else reads as {}.
+# Decoding once left a string, and indexing it (`.payload.system_path`) failed
+# every run since the check landed.
+# A run was good if its deployment reached success. GitHub marks every earlier
+# successful deployment in the environment `inactive` when a newer one
+# succeeds (report.sh sends no auto_inactive: false), so INACTIVE also means
+# good: without it, every night but the last would count as bad.
 # shellcheck disable=SC2016 # $owner/$name/$endCursor are GraphQL variables
 deployments=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
   query($owner: String!, $name: String!, $endCursor: String) {
@@ -47,7 +52,9 @@ deployments=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/
                          elif type == "object" then . else {} end;
     .data.repository.deployments.nodes
     | map({ts: (.createdAt | fromdateiso8601), rev: .commitOid,
-           state: (.latestStatus.state // "NONE"), payload: ((.payload // "{}") | decoded)})' |
+           state: (.latestStatus.state // "NONE"),
+           good: (.latestStatus.state == "SUCCESS" or .latestStatus.state == "INACTIVE"),
+           payload: ((.payload // "{}") | decoded)})' |
   jq -s 'add // []')
 
 main=$(gh api "repos/$REPO/commits/main" --jq '{sha: .sha, ts: (.commit.committer.date | fromdateiso8601)}')
@@ -67,14 +74,14 @@ else
   fi
 fi
 
-deployed=$(jq --arg sha "$main_sha" 'any(.[]; .rev == $sha and .state == "SUCCESS")' <<<"$deployments")
+deployed=$(jq --arg sha "$main_sha" 'any(.[]; .rev == $sha and .good)' <<<"$deployments")
 if [ "$deployed" != true ] && [ $(((now - main_ts) / 3600)) -ge "$hours" ]; then
   add "not_deployed: \`main\` (\`${main_sha:0:12}\`) is $(((now - main_ts) / 3600))h old and no good run has deployed it"
 fi
 
 # The box says which store paths it ended on; evaluate what that commit
 # should produce and compare.  Evaluation only — nothing is built.
-good=$(jq -c 'map(select(.state == "SUCCESS"))[0] // empty' <<<"$deployments")
+good=$(jq -c 'map(select(.good))[0] // empty' <<<"$deployments")
 verified="n/a"
 if [ -n "$good" ]; then
   rev=$(jq -r .rev <<<"$good")
@@ -102,7 +109,7 @@ read -r nights good_nights < <(jq -r --argjson now "$now" '
   | (map(.ts) | min // $now | day) as $first
   | ([$end - 89, $first] | max) as $from
   | [([$end - $from + 1, 0] | max),
-     (map(select(.state == "SUCCESS" and (.ts | day) >= $from and (.ts | day) <= $end) | .ts | day) | unique | length)]
+     (map(select(.good and (.ts | day) >= $from and (.ts | day) <= $end) | .ts | day) | unique | length)]
   | @tsv' <<<"$deployments")
 rate=$(awk -v g="$good_nights" -v n="$nights" 'BEGIN { printf "%.3f", n ? g / n : 0 }')
 if [ "$nights" -ge 14 ] && awk -v r="$rate" -v t="$target_rate" 'BEGIN { exit !(r < t) }'; then
