@@ -17,8 +17,12 @@ reports a failure, and the earlier nights stay as they were.
 **Not copied:** release files, wikis, Actions runs, repository settings and secrets, and
 images attached to issues (only their links).
 
-**The one gap:** what was pushed and then wiped between two runs was never seen, so it
-isn't here.
+**Two gaps:**
+
+- What was pushed and then wiped between two runs was never seen, so it isn't here.
+- An edit to a comment on a line of code, or to a review, is saved only once something else
+  on that pull request changes: GitHub doesn't mark the pull request as updated for it. The
+  text from before the edit is here.
 
 A branch gets a new saved version on the nights it has moved, so its version on a given
 day is the newest one up to that day. Nothing judges whether `main` looks healthy: a bad
@@ -97,7 +101,8 @@ sudo bash -c 'curl -sS -o /dev/null -w "%{http_code}\n" -H @<(printf "Authorizat
 ```
 
 The first run takes one to three hours, mostly reading old pull requests one by one and
-waiting on GitHub's limit of 5,000 requests an hour. Later nights only ask for what changed and take minutes.
+waiting on GitHub's limit of 5,000 requests an hour. Later nights only ask for what
+changed and take minutes.
 
 ## When it fails
 
