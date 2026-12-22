@@ -123,7 +123,8 @@ requests (estimated from server's). At the pace of late 2026, expect 1 to 2 GB m
 `github_backup_size_bytes` in the metrics is the real figure.
 
 With less than 10 GiB free on the system disk it saves nothing and reports a failure, and
-no fetch may write a file over 8 GiB, so it can't be what fills the disk.
+it checks before each fetch. No file it writes may pass 3 GiB, so one huge push and git's
+repacked copy of it still fit in those 10. That is a margin, not a hard quota.
 
 It is on the system disk rather than `/mnt/storage` because that one may be missing at
 boot, and because it is NTFS, where any program on the machine could delete the backup.

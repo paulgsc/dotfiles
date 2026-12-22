@@ -54,9 +54,9 @@ in {
         StateDirectory = "github-backup";
         # Each fetch has its own timeout (backup.sh); these add up to less.
         TimeoutStartSec = "21h";
-        # MIN_FREE_BYTES is checked before each fetch; this stops one that
-        # would use up all of that by itself.
-        LimitFSIZE = "8G";
+        # MIN_FREE_BYTES is checked before each fetch.  With no file over 3 GiB,
+        # one fetch and git's repacked copy of it fit in those 10.
+        LimitFSIZE = "3G";
         Nice = 10;
         IOSchedulingClass = "idle";
         ProtectSystem = "strict";
