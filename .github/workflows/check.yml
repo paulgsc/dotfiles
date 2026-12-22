@@ -54,6 +54,11 @@ jobs:
       # Transparent binary cache — avoids rebuilding what nixpkgs already provides
       - uses: DeterminateSystems/magic-nix-cache-action@v8
 
+      # The nightly GitHub backup, run against throwaway repositories: rewrite
+      # main, delete a branch, empty an issue, and restore all three.
+      - name: github-backup keeps and restores
+        run: nix shell --inputs-from . nixpkgs#{github-backup,git,openssl,python3} -c bash nixos/github-backup/test.sh
+
       # Eval-check: catches option type errors, undefined attrs, and assertion failures
       - name: nix flake check
         run: nix flake check --no-build

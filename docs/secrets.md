@@ -144,3 +144,4 @@ sudo env SOPS_AGE_KEY="$(sudo ssh-to-age -private-key -i /etc/ssh/ssh_host_ed255
 | Name                   | Consumer                                                    | Declared when                     |
 | ---------------------- | ----------------------------------------------------------- | --------------------------------- |
 | `cloudflare-dns-token` | ACME DNS-01 for the LAN wildcard cert ([lan-tls.md](lan-tls.md)) | `services.subdomains.tls.enable` |
+| `github-issues-token`  | The nightly upgrade's report ([auto-upgrade.md](auto-upgrade.md)) and the GitHub backup ([github-backup.md](github-backup.md)) | always (the backup needs it) |
