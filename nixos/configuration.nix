@@ -17,6 +17,7 @@
     ./state-version-guard
     ./bootloader-cleanup
     ./auto-upgrade
+    ./github-backup
     ./ports
     ./port-configuration
     ./subdomains
