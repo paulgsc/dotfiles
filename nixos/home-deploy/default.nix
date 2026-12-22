@@ -21,4 +21,10 @@
     # 2026-11-14).
     storage = "/mnt/storage/users/dev/databases/hopium";
   };
+
+  # Starts the "Rust Rounds on call" routine when an ask is due (paulgsc/server,
+  # nix/modules/home-ringer.nix). It reads the routine's URL and token from
+  # deploy/home/ringer.sops.env in the checkout above; without them every tick
+  # fails and the owner is paged.
+  services.home-ringer.enable = true;
 }
