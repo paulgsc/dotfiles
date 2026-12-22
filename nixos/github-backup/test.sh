@@ -73,18 +73,26 @@ ok() { metric "github_backup_ok{repo=\"$1\",part=\"$2\"}"; }
 backup
 is "a good night exits 0" "$rc" 0
 is "and reports every part saved" "$(metric 'github_backup_ok{' | sort | uniq -c | xargs)" "4 1"
-is "with one commit for each repository's records" "$(git -C "$t/root/records" rev-list --count HEAD)" 2
+is "with a commit for each repository's records, and the night's" "$(git -C "$t/root/records" rev-list --count HEAD)" 3
 is "the token is not in the log" "$(grep -c github_pat_fake <<<"$log")" 0
 
-commits() { git -C "$t/root/records" rev-list --count HEAD; }
+commits() { git -C "$t/root/records" rev-list --count HEAD -- repositories; }
+night() { git -C "$t/root/records" show HEAD:nights.tsv | awk -v r="$1" -v p="$2" '$2 == r && $3 == p { l = $4 " " $5 } END { print l }'; }
 saved() { git -C "$t/root/code/alpha.git" for-each-ref --format='%(refname)' refs/saved | wc -l; }
 commits_1=$(commits) saved_1=$(saved)
 backup
 is "a night with nothing new adds nothing" "$(commits) $(saved)" "$commits_1 $saved_1"
+is "but says it looked, and what main was" "$(night alpha code) $(git -C "$t/root/records" show HEAD:nights.tsv | wc -l)" "saved $main_before 8"
 
-# --- the bad day: main rewritten, a branch deleted, an issue emptied, another
-# deleted ------------------------------------------------------------------
+# --- three bad days ---------------------------------------------------------
 
+# main is deleted (GitHub refuses this for a default branch; assume the worst).
+git -C "$t/hub/alpha.git" update-ref -d refs/heads/main
+backup
+is "a deleted main is reported" "$rc $(ok alpha code) $(ok beta code)" "1 0 1"
+
+# main comes back rewritten, another branch is deleted, an issue is emptied
+# and another deleted.
 git -C "$t/work/alpha" checkout -q --orphan wiped
 git -C "$t/work/alpha" rm -qf file
 git -C "$t/work/alpha" commit -q --allow-empty -m wiped
@@ -94,11 +102,30 @@ git -C "$t/work/alpha" push -q origin HEAD:doomed/child
 edit 's["alpha"]["updated_at"] = "2026-01-02T00:00:00Z"
 s["alpha"]["issues"]["1"].update(title="", body="", comments_=[], updated_at="2026-01-02T00:00:00Z")
 del s["alpha"]["issues"]["2"]'
+# And the run before this one was cut short, after fetching a version of the
+# issue that it never committed.
+echo '{"body": "fetched, not committed"}' >"$t/root/records/repositories/alpha/issues/1.json"
 backup
-is "the bad day's backup itself succeeds" "$rc" 0
+is "a rewritten main is no failure" "$rc" 0
+is "what a cut-short run had fetched is kept" "$(git -C "$t/root/records" log --format=%h -S'fetched, not committed' | wc -l)" 2
 is "tonight's main is the wiped one" "$(git -C "$t/root/code/alpha.git" rev-parse refs/now/heads/main)" \
   "$(git -C "$t/hub/alpha.git" rev-parse main)"
-# As harsh as git gets: whatever the refs don't hold would go now.
+
+# The whole repository is deleted.
+mv "$t/hub/alpha.git" "$t/hub/gone.git"
+edit 's["gone"] = s.pop("alpha")'
+git -C "$t/work/beta" commit -q --allow-empty -m two
+git -C "$t/work/beta" push -q origin main
+before=$(saved)
+backup
+is "a repository that can't be read fails the run" "$rc" 1
+is "and is named in the metrics" "$(ok alpha code) $(ok alpha records)" "0 0"
+is "and in the night's record" "$(night alpha code)" "FAILED -"
+is "the other one is still saved" "$(ok beta code) $(ok beta records)" "1 1"
+is "with its new commit" "$(git -C "$t/root/code/beta.git" rev-parse refs/now/heads/main)" "$(git -C "$t/hub/beta.git" rev-parse main)"
+is "and nothing saved of the lost one goes" "$(saved)" "$before"
+
+# As harsh as git gets: whatever the refs don't hold goes now.
 git -C "$t/root/code/alpha.git" gc -q --prune=now
 git -C "$t/root/records" gc -q --prune=now
 
@@ -107,10 +134,11 @@ git -C "$t/root/records" gc -q --prune=now
 cp -r "$t/root" "$t/rescue"
 code="$t/rescue/code/alpha.git"
 oldest() { git -C "$code" for-each-ref --format='%(refname)' "refs/saved/$1" | head -n 1; }
+git -C "$code" worktree add -q "$t/look" "$(oldest heads/main)"
+is "the first night's main can be checked out" "$(git -C "$t/look" rev-parse HEAD) $(cat "$t/look/file")" "$main_before precious alpha"
 git init -q --bare -b main "$t/new.git"
 git -C "$code" push -q "$t/new.git" "$(oldest heads/main):refs/heads/main" "$(oldest heads/doomed/2*):refs/heads/doomed"
-is "the rewritten main is restored" "$(git -C "$t/new.git" rev-parse main)" "$main_before"
-is "with its files" "$(git -C "$t/new.git" show main:file)" "precious alpha"
+is "and pushed to a new, empty repository" "$(git -C "$t/new.git" rev-parse main)" "$main_before"
 is "the deleted branch is restored" "$(git -C "$t/new.git" rev-parse doomed)" "$doomed_before"
 
 issue=repositories/alpha/issues/1.json
@@ -121,20 +149,6 @@ is "its earlier version is restored, with its comment" \
   "the plan|the decision|the reason"
 is "the deleted issue is still there" "$(grep -c 'still here' "$t/rescue/records/repositories/alpha/issues/2.json")" 1
 is "the pull request has its conversation" "$(grep -c 'talk on the pull request' "$t/rescue/records/repositories/alpha/pulls/7.json")" 1
-
-# --- one repository gone: the other is still saved, and it is reported ------
-
-mv "$t/hub/alpha.git" "$t/hub/gone.git"
-edit 's["gone"] = s.pop("alpha")'
-git -C "$t/work/beta" commit -q --allow-empty -m two
-git -C "$t/work/beta" push -q origin main
-before=$(saved)
-backup
-is "a repository that can't be read fails the run" "$rc" 1
-is "and is named in the metrics" "$(ok alpha code) $(ok alpha records)" "0 0"
-is "the other one is still saved" "$(ok beta code) $(ok beta records)" "1 1"
-is "with its new commit" "$(git -C "$t/root/code/beta.git" rev-parse refs/now/heads/main)" "$(git -C "$t/hub/beta.git" rev-parse main)"
-is "and nothing saved of the lost one goes" "$(saved)" "$before"
 
 # --- a full disk ------------------------------------------------------------
 

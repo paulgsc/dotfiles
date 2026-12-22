@@ -4,7 +4,9 @@
 # $ROOT/code/<repo>.git    branches, tags and pull request heads
 #   refs/now/…             what GitHub has tonight: scratch, overwritten
 #   refs/saved/<ref>/<when> every value a ref was seen at.  Only ever created.
-# $ROOT/records            issues and pull requests as JSON, one commit a night
+# $ROOT/records            issues and pull requests as JSON, committed each night
+#   nights.tsv             one line per repository, part and night: when, saved
+#                          or FAILED, and what main was.  No line, no run.
 #
 # Nothing here deletes a saved version, and git is told never to drop one
 # (gc.pruneExpire): a branch wiped on GitHub, or an issue emptied, adds a
@@ -22,11 +24,16 @@ mkdir -p "$code" "$records"
 # systemd runs one of these at a time, so a lock still here is from a run
 # that lost power, and would fail every night after it.
 find "$code" "$records/.git" -name '*.lock' -type f -delete 2>/dev/null || true
+# Nor is a half-received pack any use, and gc.pruneExpire keeps git from
+# clearing them.
+find "$code" "$records/.git" -path '*/objects/pack/tmp_*' -type f -delete 2>/dev/null || true
 
 new_repo() { # DIR [git init options]
   [ -e "$1/config" ] || [ -e "$1/.git/config" ] || git init -q "${@:2}" "$1"
   git -C "$1" config gc.pruneExpire never
   git -C "$1" config gc.autoDetach false
+  # Flush everything: by default a power cut can leave the newest objects empty.
+  git -C "$1" config core.fsync all
 }
 
 room() {
@@ -58,11 +65,16 @@ backup_code() ( # a subshell, for the cd
   # refs/now that this one is about to overwrite.
   save_refs &&
     timeout 1h git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=120 \
-      fetch -q --force --prune --no-tags --no-write-fetch-head "$git_base/$1.git" \
+      fetch --force --prune --no-tags --no-write-fetch-head "$git_base/$1.git" \
       'refs/heads/*:refs/now/heads/*' \
       'refs/tags/*:refs/now/tags/*' \
       'refs/pull/*/head:refs/now/pull/*' &&
-    save_refs
+    save_refs || return 1
+  # Everything else is saved by now; a repository without its main is said.
+  git rev-parse -q --verify refs/now/heads/main >/dev/null || {
+    echo "$1 has no main on GitHub; earlier ones are under refs/saved/heads/main"
+    return 1
+  }
 )
 
 # github-backup overwrites one JSON file per issue or pull request, and never
@@ -96,17 +108,24 @@ fetch_records() {
   done
 }
 
+commit_records() { # PATH MESSAGE
+  echo '*.temp' >"$records/.git/info/exclude" # github-backup's half-written files
+  git -C "$records" add -A -- "$1" || return 1
+  git -C "$records" diff --cached --quiet ||
+    git -C "$records" -c user.name=github-backup -c user.email=github-backup@localhost \
+      -c commit.gpgSign=false commit -q -m "$2 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
 backup_records() {
   room && new_repo "$records" || return 1
   local rc=0 dir="repositories/$1"
   mkdir -p "$records/$dir"
+  # Before the fetch too: a run cut short left files it had not committed, and
+  # this fetch may overwrite them.
+  commit_records "$dir" "$1, left by a run cut short" || return 1
   fetch_records "$1" || rc=1
   # Commit whatever arrived, also from a fetch that failed half way.
-  echo '*.temp' >"$records/.git/info/exclude" # github-backup's half-written files
-  git -C "$records" add -A -- "$dir" || return 1
-  git -C "$records" diff --cached --quiet ||
-    git -C "$records" -c user.name=github-backup -c user.email=github-backup@localhost \
-      -c commit.gpgSign=false commit -q -m "$1 $(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  commit_records "$dir" "$1" || return 1
   # The commit is the history, so look rather than trust the exit codes.
   [ -z "$(git -C "$records" status --porcelain -- "$dir")" ] || {
     echo "$1: fetched, but not committed"
@@ -119,6 +138,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
 results=""
+nights=""
 # All the code first: it takes a minute, and the first night's records take hours.
 for part in code records; do
   for repo in $REPOS; do
@@ -127,15 +147,22 @@ for part in code records; do
       code) backup_code "$repo" || ok=0 ;;
       records) backup_records "$repo" || ok=0 ;;
     esac
-    if [ "$ok" = 1 ]; then
-      echo "$repo $part: saved"
-    else
-      echo "$repo $part: FAILED"
-      failed=1
-    fi
+    outcome=saved
+    [ "$ok" = 1 ] || outcome=FAILED failed=1
+    echo "$repo $part: $outcome"
+    main=-
+    [ "$part" = records ] || [ "$ok" = 0 ] || main=$(git -C "$code/$repo.git" rev-parse refs/now/heads/main)
+    nights+="$(date -u +%Y-%m-%dT%H:%M:%SZ)"$'\t'"$repo"$'\t'"$part"$'\t'"$outcome"$'\t'"$main"$'\n'
     results+="github_backup_ok{repo=\"$repo\",part=\"$part\"} $ok"$'\n'
   done
 done
+
+# Not on a disk this has promised to leave alone, and not if git refused the
+# folder: both have failed the run already.
+if room && [ -d "$records/.git" ]; then
+  printf '%s' "$nights" >>"$records/nights.tsv"
+  commit_records nights.tsv night || failed=1
+fi
 
 {
   echo "# HELP github_backup_last_run_timestamp_seconds When the last GitHub backup finished, well or not."
