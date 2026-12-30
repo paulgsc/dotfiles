@@ -103,6 +103,11 @@ def unsaved(pid):
                 yield head[108:1007].split(b"\0")[0].decode(errors="replace") or "a file with no name"
 
 
+def drafting(pid):
+    """Whether a Vim under pid has a note begun and not kept or dropped (note.vim)."""
+    return any(any((READINGS / "drafts").glob(f"{each}-*.md")) for each in family(pid))
+
+
 def notes_left():
     """Swap files with notes that a dead Vim never saved. The next Vim wouldn't mention them."""
     for swap in sorted(READINGS.glob(".notes.md.s[a-z][a-z]")):
@@ -251,6 +256,27 @@ def linked_commits(source):
 
 # --- the opener ------------------------------------------------------------
 
+clicking = threading.Lock()  # one click at a time picks the window, so two can't both open one
+
+
+def show_vim(session, title, tag, argv):
+    """In the one code window, over the file it had, so clicks don't pile Vims up.
+
+    One that holds unsaved text or a note being written is left alone, and another opens.
+    """
+    with clicking:
+        ran = tmux("list-panes", "-s", "-t", f"{session}:", "-F", "#{pane_id} #{@reading-code}")
+        code = [row.split(" ")[0] for row in ran.splitlines() if row.endswith(" 1")]
+        for pane, (_, pid) in our_panes().items():
+            if pane in code and not drafting(pid) and not any(unsaved(pid)):
+                tmux("respawn-pane", "-k", "-t", pane, "--", *argv)
+                tmux("rename-window", "-t", pane, "--", title)
+                tmux("select-window", "-t", pane)
+                tmux("select-pane", "-t", pane)
+                return
+        pane = new_pane(session, title, tag, argv, front=True)
+        tmux("set-option", "-p", "-t", pane, "@reading-code", "1")
+
 
 def show(asked, key, session, tag):
     """(status, words) for one click."""
@@ -283,7 +309,7 @@ def show(asked, key, session, tag):
     vim = [shutil.which("vim"), "-R", "--cmd", "set shortmess+=A", "--cmd", "autocmd BufReadPre * setlocal nomodeline", "--cmd", "let g:ale_enabled = 0"]
     vim += ["-S", str(NOTES), "--cmd", "let g:typst_preview_auto = 0", f"+{line}", "-c", "normal! zz", "--", str(kept)]
     try:
-        new_pane(session, kept.name, tag, vim, front=True)
+        show_vim(session, kept.name, tag, vim)
     except Trouble as trouble:
         return 500, str(trouble)
     return 200, ""

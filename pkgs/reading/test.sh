@@ -109,10 +109,29 @@ same "a name with brackets and a plus opens" 200 "$(click "$two" some-ui "$at" '
 same "an unknown version is a plain 404" 404 "$(click "$two" some-ui "$(printf '0%.0s' {1..40})" src/a.ts 1)"
 same "another host name gets nothing" 404 "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$opener/open?key=$two&repo=some-ui&at=$at&file=src/a.ts&line=1")"
 
+# Clicks share one Vim: the bracket file above took a.ts's window, and so on.
+codes() { tmux list-panes -a -F '#{pane_id} #{@reading-code}' | awk '$2==1{print $1}' | paste -sd' '; }
+same "a second file took the first one's window" "$vim" "$(codes)"
+same "and its name" "[id]+.ts first first-page shell theirs" "$(windows)"
+for line in 1 2 3 4 5; do click "$two" some-ui "$at" src/a.ts $line >"$T/c$line" & done; wait $(jobs -p)
+same "five clicks at once all open" "200 200 200 200 200" "$(cat "$T"/c[1-5] | sed 's/200/200 /g;s/ $//')"
+same "in one Vim" "$vim" "$(codes)"
+tmux select-window -t mine:shell
+same "a click from another window" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "brings that one to the front" a.ts "$(tmux display-message -p -t mine: '#W')"
+same "in one Vim still" "$vim" "$(codes)"
+until_ok ready
+
 # Notes: \n on a line, :x keeps it, and gF on its path goes back.
 notes=$HOME/readings/notes.md
 tmux send-keys -t "$vim" '\' n; until_ok shows INSERT
-tmux send-keys -t "$vim" "practice one" Escape ":x" Enter; until_ok test -s "$notes"; sleep 0.3
+tmux send-keys -t "$vim" "practice"; until_ok grep -rq practice "$HOME/readings/drafts"
+same "a click while a note is being written" 200 "$(click "$two" some-ui "$at" src/a.ts 7)"
+same "leaves it alone and opens beside it" 2 "$(codes | wc -w)"
+same "the next click uses that one" 200 "$(click "$two" some-ui "$at" src/a.ts 9)"
+same "so there are still two" 2 "$(codes | wc -w)"
+other=$(codes | tr ' ' '\n' | grep -vx -- "$vim"); tmux kill-pane -t "$other"; until_ok shows INSERT
+tmux send-keys -t "$vim" " one" Escape ":x" Enter; until_ok test -s "$notes"; sleep 0.3
 same "the note names the code and quotes it" "## some-ui/$at/src/a.ts:42|> 42||practice one" "$(sed '/^$/{$d}' "$notes" | paste -sd'|')"
 rm "$T/vim"; tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
 tmux send-keys -t "$vim" "ggwww" "gF"; sleep 0.5
@@ -124,6 +143,9 @@ tmux send-keys -t "$vim" ":only" Enter; sleep 0.3
 # Text typed into another file in a code window counts as unsaved too.
 tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
 tmux send-keys -t "$vim" "Gothought of later"; until_ok shows "thought of later"; sleep 0.5
+same "a click while the notes have unsaved text" 200 "$(click "$two" some-ui "$at" src/a.ts 7)"
+until_ok shows "thought of later"; same "leaves them open too" 2 "$(codes | wc -w)"
+tmux kill-pane -t "$(codes | tr ' ' '\n' | grep -vx -- "$vim")"
 say stop; same "stop refuses while the notes have unsaved text" 1 "$(cat "$T/done")"
 has "and names them" "notes.md" "$(cat "$T/said")"
 tmux send-keys -t "$vim" Escape ":q!" Enter; sleep 0.5
