@@ -213,9 +213,10 @@ def open_one(name):
     wait_free()
 
     source = READINGS / name / "reading.typ"
-    week = re.fullmatch("[0-9]{4}-w[0-9]{2}", name)
+    week_name = re.fullmatch("[0-9]{4}-w[0-9]{2}", name)
+    week = week_name and (source.parent / "week.json").exists()
     if not source.exists():
-        if week and not (source.parent / "week.json").exists():
+        if week_name and not week:
             raise Trouble(f"the week {name} isn't on this machine")
         source.parent.mkdir(parents=True, exist_ok=True)
         page = PRACTICE if name == "practice" else TEMPLATE

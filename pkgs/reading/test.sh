@@ -316,7 +316,8 @@ exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1
 if [ -n "$real_scratch" ]; then
   running() { pgrep -f "^$T/run/scratch\.[^/]*/bin\$" | wc -l || true; }
   before_run=$(running)
-  tmux send-keys -t "$vim" ":%d" Enter "ifn main() { std::process::Command::new(\"sleep\").arg(\"98$$\").spawn().unwrap(); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" Escape ":w" Enter
+  echo "fn main() { std::process::Command::new(\"sleep\").arg(\"98$$\").spawn().unwrap(); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" >"$T/forever.rs"
+  tmux send-keys -t "$vim" ":%d | 0read $T/forever.rs | write" Enter; until_ok grep -q loop "$desk/week-QM-311-1/main.rs"
   for _ in $(seq 1 400); do [ "$(running)" -gt "$before_run" ] && break; sleep 0.1; done
   same "a program that never ends is running" $((before_run + 1)) "$(running)"
   say stop; for _ in $(seq 1 100); do [ "$(running)" = "$before_run" ] && break; sleep 0.1; done
@@ -408,6 +409,8 @@ has "and what was there is kept" "// an older page, or mine" "$(cat -v "$page_di
 cp "$here/week-sample.json" "$HOME/readings/first/week.json"; mine=$(sha256sum <"$HOME/readings/first/reading.typ")
 say first; same "a reading of mine with a week.json of its own is left alone" "$mine" "$(sha256sum <"$HOME/readings/first/reading.typ")"
 say 2026-w47; say stop; [ ! -e "$page_dir/reading-before-2.typ" ] && ok "an unchanged one isn't" || fail "kept a copy of the same page"
+mkdir "$HOME/readings/2026-w01"; echo "= Mine" >"$HOME/readings/2026-w01/reading.typ"
+say 2026-w01; same "a page of mine named like a week, with no week there, opens as it is" "0 = Mine" "$(cat "$T/done" "$HOME/readings/2026-w01/reading.typ" | paste -sd' ')"; say stop
 sed 's#some-ui.rust-desk-week/1#some-ui.rust-desk-week/2#' "$here/week-sample.json" >"$page_dir/week.json"
 drawn no && fail "drew an unknown format" || has "an unknown format is refused in words" "a format this page doesn't know" "$(cat "$T/said")"
 echo "all good"
