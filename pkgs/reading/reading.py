@@ -8,7 +8,7 @@
 # Every tmux pane it opens carries the pane option @reading, and only those are ever
 # closed. One of them runs `reading _serve`: the live page (tinymist) and the opener,
 # which turns a click on a code link into a read-only Vim at that line.
-import collections, ctypes, fcntl, hmac, http.client, http.server, json, os, pathlib, re, secrets
+import collections, ctypes, fcntl, hmac, http.client, http.server, itertools, json, os, pathlib, re, secrets
 import shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlparse
@@ -257,29 +257,42 @@ def linked_commits(source):
 # --- the opener ------------------------------------------------------------
 
 clicking = threading.Lock()  # one click at a time picks the window, so two can't both open one
+clicks = itertools.count(1)
+newest = 0  # the last click shown
 
 
-def show_vim(session, title, tag, argv):
+def show_vim(click, session, title, tag, argv):
     """In the one code window, over the file it had, so clicks don't pile Vims up.
 
-    One that holds unsaved text or a note being written is left alone, and another opens.
+    One that holds unsaved text or words in a note is left alone, and another opens. False if
+    a later click is already shown: this one waited for its version, and mustn't replace it.
     """
+    global newest
     with clicking:
-        ran = tmux("list-panes", "-s", "-t", f"{session}:", "-F", "#{pane_id} #{@reading-code}")
-        code = [row.split(" ")[0] for row in ran.splitlines() if row.endswith(" 1")]
+        if click < newest:
+            return False
+        form = "#{pane_id} #{window_id} #{window_panes} #{?@reading-code,1,0}"
+        rows = [row.split(" ") for row in tmux("list-panes", "-s", "-t", f"{session}:", "-F", form).splitlines()]
+        code = {pane: (window, alone == "1") for pane, window, alone, ours in rows if ours == "1"}
         for pane, (_, pid) in our_panes().items():
             if pane in code and not drafting(pid) and not any(unsaved(pid)):
+                window, alone = code[pane]
                 tmux("respawn-pane", "-k", "-t", pane, "--", *argv)
-                tmux("rename-window", "-t", pane, "--", title)
-                tmux("select-window", "-t", pane)
+                if alone:  # beside someone else's pane, the window's name is theirs
+                    tmux("rename-window", "-t", window, "--", title)
+                tmux("select-window", "-t", f"{session}:{window}")  # not another session's view of it
                 tmux("select-pane", "-t", pane)
-                return
-        pane = new_pane(session, title, tag, argv, front=True)
-        tmux("set-option", "-p", "-t", pane, "@reading-code", "1")
+                break
+        else:
+            pane = new_pane(session, title, tag, argv, front=True)
+            tmux("set-option", "-p", "-t", pane, "@reading-code", "1")
+        newest = click
+        return True
 
 
 def show(asked, key, session, tag):
     """(status, words) for one click."""
+    click = next(clicks)
     repo, at, path, line = (asked.get(k, "") for k in ("repo", "at", "file", "line"))
     if not hmac.compare_digest(asked.get("key", "").encode(), key.encode()) or repo not in REPOS or not re.fullmatch("[0-9a-f]{40}", at):
         return 403, "not a link from the reading that is open"
@@ -309,7 +322,8 @@ def show(asked, key, session, tag):
     vim = [shutil.which("vim"), "-R", "--cmd", "set shortmess+=A", "--cmd", "autocmd BufReadPre * setlocal nomodeline", "--cmd", "let g:ale_enabled = 0"]
     vim += ["-S", str(NOTES), "--cmd", "let g:typst_preview_auto = 0", f"+{line}", "-c", "normal! zz", "--", str(kept)]
     try:
-        show_vim(session, kept.name, tag, vim)
+        if not show_vim(click, session, kept.name, tag, vim):
+            return 409, "you clicked something else while this was being fetched. It's here now: click it again"
     except Trouble as trouble:
         return 500, str(trouble)
     return 200, ""

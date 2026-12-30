@@ -73,13 +73,14 @@ endfunction
 " A draft whose Vim is gone becomes a note. Renaming first lets only one Vim take it. This runs
 " before any note is written here, so a draft with this Vim's own number is an older Vim's.
 function! s:Recover() abort
-  for l:draft in glob(s:drafts . '*.md', 1, 1)
-    let l:pid = matchstr(fnamemodify(l:draft, ':t'), '^\d\+')
+  " One named X.md.PID was taken by a Vim that may have died before it was done: that PID says.
+  for l:draft in glob(s:drafts . '*.md', 1, 1) + glob(s:drafts . '*.md.[0-9]*', 1, 1)
+    let l:pid = matchstr(l:draft, l:draft =~# '\.md$' ? '[^/]\{-}\zs\d\+\ze-\d\+\.md$' : '\d\+$')
     let l:runs = '/proc/' . l:pid . '/cmdline'
     if l:pid != getpid() && filereadable(l:runs) && join(readfile(l:runs)) =~# 'vim'
       continue
     endif
-    let l:mine = l:draft . '.' . getpid()
+    let l:mine = substitute(l:draft, '\.md\.\d\+$', '.md', '') . '.' . getpid()
     if rename(l:draft, l:mine) != 0
       continue
     endif

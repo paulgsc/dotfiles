@@ -120,6 +120,24 @@ tmux select-window -t mine:shell
 same "a click from another window" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
 same "brings that one to the front" a.ts "$(tmux display-message -p -t mine: '#W')"
 same "in one Vim still" "$vim" "$(codes)"
+tmux new-session -d -t mine -s view; tmux select-window -t view:theirs; tmux select-window -t mine:shell
+same "a click with two views of the windows" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "shows it in the one reading runs in" "a.ts theirs" "$(tmux display-message -p -t mine: '#W') $(tmux display-message -p -t view: '#W')"
+tmux kill-session -t view
+tmux split-window -d -t "$vim" "sleep 1000"; tmux rename-window -t "$vim" work
+same "a click with my own pane beside it" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "keeps my name for the window" work "$(tmux display-message -p -t "$vim" '#W')"
+tmux kill-pane -a -t "$vim"; same "alone again" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "it is named for the file" a.ts "$(tmux display-message -p -t "$vim" '#W')"
+# A slow click, whose version has to be fetched, doesn't replace a later one.
+(cd "$T/far/some-ui.git" && echo late >src/late.ts && git add . && git commit -qm three)
+printf '#!/bin/sh\nsleep 3\nexec git-upload-pack "$@"\n' >"$T/slow"; chmod +x "$T/slow"
+git config --global "url.ext::$T/slow $T/far/.insteadOf" https://github.com/paulgsc/; git config --global protocol.ext.allow always
+git config --global --unset "url.file://$T/far/.insteadOf"
+click "$two" some-ui "$(git -C "$T/far/some-ui.git" rev-parse HEAD)" src/late.ts 1 >"$T/late" & slow=$!; sleep 1
+same "a click while an earlier one is still fetching" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+wait $slow; same "the earlier one says so instead of replacing it" "409 a.ts" "$(cat "$T/late") $(tmux display-message -p -t "$vim" '#W')"
+git config --global --unset "url.ext::$T/slow $T/far/.insteadOf"; git config --global "url.file://$T/far/.insteadOf" https://github.com/paulgsc/
 until_ok ready
 
 # Notes: \n on a line, :x keeps it, and gF on its path goes back.
@@ -155,8 +173,10 @@ tmux send-keys -t "$vim" "cut off"; until_ok grep -rq "cut off" "$HOME/readings/
 # Another reading takes over; code windows of the old one go with it.
 say second-one; same "another reading replaces it" "second-one second-one-page shell theirs" "$(windows)"
 
+echo "half taken" >"$HOME/readings/drafts/1234567-9.md.7654321" # by a Vim that died doing it
 same "a click there works too" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
 until_ok grep -q "cut off" "$notes"
+until_ok grep -q "half taken" "$notes"; ok "and one a dead Vim had taken but not kept"
 same "the note cut off by the switch was kept" 1 "$(grep -c '^cut off$' "$notes")"
 
 # :w and then :wq is one note.
