@@ -53,6 +53,7 @@ say() { # run `reading ...` in the person's pane, wait for it, keep what it prin
   fail "reading $* didn't finish in a minute"
 }
 windows() { tmux list-windows -t mine: -F '#{window_name}' | sort | paste -sd' '; }
+left_are() { for _ in $(seq 1 100); do [ "$(windows)" = "$1" ] && return 0; sleep 0.1; done; return 0; } # an exercise's second pane goes a moment after its first
 made() { (cd "$HOME/readings" && ls -d -- */ | tr -d / | grep -v '^drafts$' | paste -sd' '); }
 wait_window() { for _ in $(seq 1 50); do windows | grep -qw -- "$1" && return 0; sleep 0.1; done; fail "window $1 never came: $(windows)"; }
 key() { tr '\0' '\n' <"/proc/$(pgrep -f "data-plane-host 127.0.0.1:$READING_PAGE_PORT" | head -1)/cmdline" | sed -n 's/^key=//p'; }
@@ -298,7 +299,7 @@ same "keeps it" "$vim" "$(pads QM-311-1)"
 say stop; same "stop refuses while it has unsaved text" 1 "$(cat "$T/done")"
 has "and names it" "week-QM-311-1/main.rs" "$(cat "$T/said")"
 tmux send-keys -t "$vim" ":w" Enter; until_ok grep -q "not saved" "$desk/week-QM-311-1/main.rs"
-say stop; same "saved, stop closes it and all that came with it" "shell theirs" "$(windows)"
+say stop; left_are "shell theirs"; same "saved, stop closes it and all that came with it" "shell theirs" "$(windows)"
 kept=$(sha256sum <"$desk/week-QM-311-1/main.rs")
 sleep 1; ! pgrep -f "watch $desk" >/dev/null && ok "nothing is left watching it" || fail "a watcher survived"
 
@@ -316,9 +317,9 @@ if [ -n "$real_scratch" ]; then
   running() { pgrep -f "^$T/run/scratch\.[^/]*/bin\$" | wc -l || true; }
   before_run=$(running)
   tmux send-keys -t "$vim" ":%d" Enter "ifn main() { std::process::Command::new(\"sleep\").arg(\"98$$\").spawn().unwrap(); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" Escape ":w" Enter
-  for _ in $(seq 1 100); do [ "$(running)" -gt "$before_run" ] && break; sleep 0.1; done
+  for _ in $(seq 1 400); do [ "$(running)" -gt "$before_run" ] && break; sleep 0.1; done
   same "a program that never ends is running" $((before_run + 1)) "$(running)"
-  say stop; for _ in $(seq 1 50); do [ "$(running)" = "$before_run" ] && break; sleep 0.1; done
+  say stop; for _ in $(seq 1 100); do [ "$(running)" = "$before_run" ] && break; sleep 0.1; done
   same "stop ends it too" "$before_run" "$(running)"
   for _ in $(seq 1 30); do pgrep -f "^sleep 98$$\$" >/dev/null || break; sleep 0.1; done
   ! pgrep -f "^sleep 98$$\$" >/dev/null && ok "and what it started" || fail "its child outlived it"
@@ -399,11 +400,13 @@ for field in expect best; do
   sed "0,/\"id\": \"TB-101\"/s//\"$field\": \"E0507\", &/" "$here/week-sample.json" >"$page_dir/week.json"
   drawn no && fail "drew a page with a ticket's $field" || has "a ticket's $field stops the page" "holds a ticket's answer" "$(cat "$T/said")"
 done
-say 2026-w47; same "and nothing opens" "1 shell theirs" "$(cat "$T/done") $(windows)"
+say 2026-w47; left_are "shell theirs"; same "and nothing opens" "1 shell theirs" "$(cat "$T/done") $(windows)"
 has "with the reason where it was typed" "holds a ticket's answer" "$(cat "$T/said")"
-cp "$here/week-sample.json" "$page_dir/week.json"; echo "// an older page, or mine" >"$page_dir/reading.typ"
+cp "$here/week-sample.json" "$page_dir/week.json"; printf '// an older page, or mine \351\n' >"$page_dir/reading.typ"
 say 2026-w47; same "a week's page is drawn as this version draws it" 0 "$(cat "$T/done")"
-same "and what was there is kept" "// an older page, or mine" "$(cat "$page_dir/reading-before-1.typ")"
+has "and what was there is kept" "// an older page, or mine" "$(cat -v "$page_dir/reading-before-1.typ")"
+cp "$here/week-sample.json" "$HOME/readings/first/week.json"; mine=$(sha256sum <"$HOME/readings/first/reading.typ")
+say first; same "a reading of mine with a week.json of its own is left alone" "$mine" "$(sha256sum <"$HOME/readings/first/reading.typ")"
 say 2026-w47; say stop; [ ! -e "$page_dir/reading-before-2.typ" ] && ok "an unchanged one isn't" || fail "kept a copy of the same page"
 sed 's#some-ui.rust-desk-week/1#some-ui.rust-desk-week/2#' "$here/week-sample.json" >"$page_dir/week.json"
 drawn no && fail "drew an unknown format" || has "an unknown format is refused in words" "a format this page doesn't know" "$(cat "$T/said")"

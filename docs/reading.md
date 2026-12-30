@@ -98,7 +98,7 @@ the same week is the same page. If you had changed `reading.typ` there, yours is
 - The last page has what each exercise's program does as given: an error's code, what it prints,
   or that it panics. It doesn't say why.
 - A ticket's questions have no answers on it. A file that holds a ticket's answer, or a format the
-  page doesn't know, opens nothing and says which.
+  page doesn't know, opens nothing and says which. A reading that was open is closed by then.
 
 ## Reach it from Windows
 

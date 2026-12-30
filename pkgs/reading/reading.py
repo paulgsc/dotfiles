@@ -21,8 +21,8 @@ KEPT = HOME / ".cache" / "readings"
 TEMPLATE = pathlib.Path(__file__).with_name("template.typ")
 # `reading practice` starts from this instead: seven steps to learn the note keys.
 PRACTICE = pathlib.Path(__file__).with_name("practice.typ")
-# A folder with a week.json, Rust Rounds' week as home gives it to the desk, starts from this:
-# the page is drawn from that file, and nothing in it is written by hand.
+# A reading named for a week is Rust Rounds': this, drawn from the week.json beside it, which is
+# the week as home gives it to the desk.
 WEEK = pathlib.Path(__file__).with_name("week.typ")
 # \n on a line of code writes a note in ~/readings/notes.md.
 NOTES = pathlib.Path(__file__).with_name("note.vim")
@@ -187,10 +187,10 @@ def list_all():
 
 def draw_week(source):
     """The week's page as this version draws it. One that was changed by hand is kept beside it."""
-    if source.read_text() != WEEK.read_text():
+    if source.read_bytes() != WEEK.read_bytes():
         kept = next(each for n in itertools.count(1) if not (each := source.with_name(f"reading-before-{n}.typ")).exists())
         source.rename(kept)
-        source.write_text(WEEK.read_text())
+        source.write_bytes(WEEK.read_bytes())
         print(f"Drawn afresh. The page as it was: ~/{kept.relative_to(HOME)}")
     ran = subprocess.run(["typst", "query", str(source), "<exercise>"], capture_output=True, text=True)
     if ran.returncode:
@@ -213,16 +213,16 @@ def open_one(name):
     wait_free()
 
     source = READINGS / name / "reading.typ"
+    week = re.fullmatch("[0-9]{4}-w[0-9]{2}", name)
     if not source.exists():
-        week = (source.parent / "week.json").exists()
-        if not week and re.fullmatch("[0-9]{4}-w[0-9]{2}", name):
+        if week and not (source.parent / "week.json").exists():
             raise Trouble(f"the week {name} isn't on this machine")
         source.parent.mkdir(parents=True, exist_ok=True)
         page = PRACTICE if name == "practice" else TEMPLATE
         source.write_text((WEEK if week else page).read_text().replace("@NAME@", name))
         print(f"New reading: ~/{source.relative_to(HOME)}")
 
-    if (source.parent / "week.json").exists():
+    if week:
         draw_week(source)
 
     ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
