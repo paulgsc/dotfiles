@@ -99,7 +99,7 @@ drawn from it by `pkgs/reading/week.typ`, so the same week is the same page. If 
 and it says so.
 
 - Rust exercises open from it. TypeScript exercises and what-ifs don't yet, and the page says so.
-- The last page has what each exercise's program does as given: an error's code, what it prints,
+- The last page is the answer key, what each exercise's program does as given: an error's code, what it prints,
   or that it panics. It doesn't say why.
 - A ticket's questions have no answers on it. A file that holds a ticket's answer, or a format the
   page doesn't know, opens nothing and says which. A reading that was open is closed by then.
