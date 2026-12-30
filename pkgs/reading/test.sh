@@ -137,6 +137,13 @@ same "a click there works too" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
 until_ok grep -q "cut off" "$notes"
 same "the note cut off by the switch was kept" 1 "$(grep -c '^cut off$' "$notes")"
 
+# :w and then :wq is one note.
+vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="a.ts"{print $1}'); until_ok ready
+tmux send-keys -t "$vim" '\' n; until_ok shows INSERT
+tmux send-keys -t "$vim" "said once" Escape ":w" Enter; until_ok grep -q "said once" "$notes"
+tmux send-keys -t "$vim" ":wq" Enter; sleep 0.5
+same "a note written twice is kept once" 1 "$(grep -c '^said once$' "$notes")"
+
 # A note dropped by leaving Vim altogether stays dropped.
 vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="a.ts"{print $1}'); until_ok ready
 tmux send-keys -t "$vim" '\' n; until_ok shows INSERT

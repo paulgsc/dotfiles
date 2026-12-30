@@ -54,6 +54,10 @@ endfunction
 
 " Appends, so notes written in several windows never overwrite each other.
 function! s:Keep() abort
+  " Kept already, and unchanged since: :wq writes again after a :w.
+  if !&modifiable
+    return
+  endif
   let l:text = getline(1, '$')
   if join(l:text) =~# '\S'
     if !s:Append(b:head + l:text + [''])
@@ -66,11 +70,13 @@ function! s:Keep() abort
   call delete(b:draft)
 endfunction
 
-" A draft whose Vim is gone becomes a note. Renaming first lets only one Vim take it.
+" A draft whose Vim is gone becomes a note. Renaming first lets only one Vim take it. This runs
+" before any note is written here, so a draft with this Vim's own number is an older Vim's.
 function! s:Recover() abort
   for l:draft in glob(s:drafts . '*.md', 1, 1)
-    let l:runs = '/proc/' . matchstr(fnamemodify(l:draft, ':t'), '^\d\+') . '/cmdline'
-    if filereadable(l:runs) && join(readfile(l:runs)) =~# 'vim'
+    let l:pid = matchstr(fnamemodify(l:draft, ':t'), '^\d\+')
+    let l:runs = '/proc/' . l:pid . '/cmdline'
+    if l:pid != getpid() && filereadable(l:runs) && join(readfile(l:runs)) =~# 'vim'
       continue
     endif
     let l:mine = l:draft . '.' . getpid()
