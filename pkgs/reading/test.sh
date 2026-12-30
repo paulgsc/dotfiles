@@ -309,7 +309,25 @@ tmux send-keys -t "$vim" ":q" Enter
 for _ in $(seq 1 50); do windows | grep -qw QM-311-1 || break; sleep 0.1; done
 hasnt "leaving Vim closes its window" QM-311-1 "$(windows)"
 same "and keeps the folder" "$kept" "$(sha256sum <"$desk/week-QM-311-1/main.rs")"
+# A program that never ends goes with its window.
+exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
+if [ -n "$real_scratch" ]; then
+  running() { pgrep -f "^/[^ ]*/scratch\.[^/]*/bin\$" | wc -l || true; }
+  before_run=$(running)
+  tmux send-keys -t "$vim" ":%d" Enter "ifn main() { loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" Escape ":w" Enter
+  for _ in $(seq 1 100); do [ "$(running)" -gt "$before_run" ] && break; sleep 0.1; done
+  same "a program that never ends is running" $((before_run + 1)) "$(running)"
+  say stop; for _ in $(seq 1 50); do [ "$(running)" = "$before_run" ] && break; sleep 0.1; done
+  same "stop ends it too" "$before_run" "$(running)"
+  say week; exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
+fi
 echo '#nosuch' >>"$HOME/readings/week/reading.typ"
+tmux select-window -t mine:shell
+same "one that is open is shown even while the page has a mistake" "200 QM-311-1" "$(exercise "$(key)" QM-311 1) $(tmux display-message -p -t mine: '#W')"
+tmux new-session -d -s away "sleep 1000"; tmux move-window -s mine:QM-311-1 -t away:
+same "one moved to another session isn't opened twice" "409 $vim" "$(exercise "$(key)" QM-311 1) $(pads QM-311-1)"
+has "and its tab says where it is" "another tmux session" "$(cat "$T/body")"
+tmux kill-session -t away; sleep 0.5
 same "a page with a mistake says so" 500 "$(exercise "$(key)" QM-311 1)"
 has "in plain words" "the page has a mistake" "$(cat "$T/body")"
 say stop

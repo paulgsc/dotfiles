@@ -414,19 +414,29 @@ def desk_folder(name):
 def show_exercise(click, exercise, session, tag):
     """Its scratchpad, in a window of its own: the one it has, or a new one on its kept folder."""
     global newest
+    came = time.monotonic()
     which = f"{exercise.ticket}-{exercise.n}"
-    program = starter(tag, exercise)
-    if program is None:
-        return 404, "this page has no such exercise"
+    # One that is open is shown whatever the page says now: it may have a mistake half typed.
+    program = None
+    if which not in tmux("list-panes", "-a", "-F", "#{@reading-exercise}").splitlines():
+        program = starter(tag, exercise)
+        if program is None:
+            return 404, "this page has no such exercise"
     with clicking:
         if click < newest:  # a later click is already shown
-            return 200, ""
-        rows = tmux("list-panes", "-s", "-t", f"{session}:", "-F", "#{pane_id} #{window_id} #{?@reading-exercise,#{@reading-exercise},-}").splitlines()
-        for pane, window, held in (row.split(" ") for row in rows):
-            if held == which:
-                tmux("select-window", "-t", f"{session}:{window}")
-                tmux("select-pane", "-t", pane)
-                break
+            return (409, "you clicked something else while this was opening. Click it again") if time.monotonic() - came > 2 else (200, "")
+        rows = [row.split(" ") for row in tmux("list-panes", "-a", "-F", "#{pane_id} #{window_id} #{session_id} #{?@reading-exercise,#{@reading-exercise},-}").splitlines()]
+        # Ours first: a window can be in several sessions, or have been moved out of this one.
+        open_in = sorted((where != session, where, window, pane) for pane, window, where, held in rows if held == which)
+        if open_in:
+            elsewhere, where, window, pane = open_in[0]
+            tmux("select-window", "-t", f"{where}:{window}")
+            tmux("select-pane", "-t", pane)
+            if elsewhere:
+                newest = click
+                return 409, "that exercise is open in another tmux session, so it wasn't opened twice"
+        elif program is None:  # it closed just now
+            return 409, "that exercise was closing. Click it again"
         else:
             try:
                 folder = desk_folder(f"{tag}-{which}")
