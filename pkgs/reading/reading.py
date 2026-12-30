@@ -191,7 +191,7 @@ def list_all():
 
 
 def from_home(name):
-    """The week's name, its file brought from home where that can be done. A week that is here opens without."""
+    """The week's name and whether a newer file came: its file is brought from home where that can be done. A week that is here opens without."""
     try:
         if name == "week":
             here = [each for each in names() if desk.WEEK.fullmatch(each)]
@@ -203,15 +203,16 @@ def from_home(name):
                 name = here[-1]
             if not name:
                 raise Trouble("home has no week yet")
-        desk.fetch_week(name, READINGS / name)
-    except (desk.Problem, OSError, ValueError) as problem:  # home's answer, this disk, or half an answer
+        newer = desk.fetch_week(name, READINGS / name)
+    except (desk.Problem, OSError, ValueError) as problem:  # home's answer, this disk, or an odd tag here
+        newer = False
         here = [READINGS / name / file for file in ("reading.typ", "week.json")]
         if name == "week":
             raise Trouble(f"there is no week on this machine, and {problem}") from None
         if not any(each.exists() for each in here):
             raise Trouble(f"the week {name} isn't on this machine, and {problem}") from None
         print(f"Opened as it is here: {problem}")
-    return name
+    return name, newer
 
 
 def draw_week(source):
@@ -238,8 +239,9 @@ def open_one(name):
     session = tmux("display-message", "-p", *(["-t", pane] if pane else []), "#{session_id}")
     if pane in our_panes():
         raise Trouble("this window belongs to an open reading. Run it from another one")
+    newer = False
     if name == "week" or desk.WEEK.fullmatch(name):
-        name = from_home(name)
+        name, newer = from_home(name)
     stop()
     wait_free()
 
@@ -255,7 +257,13 @@ def open_one(name):
         print(f"New reading: ~/{source.relative_to(HOME)}")
 
     if week:
-        draw_week(source)
+        try:
+            draw_week(source)
+        except Trouble as trouble:
+            if not newer or not desk.put_back(source.parent):
+                raise
+            draw_week(source)
+            print(f"Opened as it was here before. Of home's newer one: {trouble}")
 
     ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
     if "READING_SCRATCH" in os.environ:
@@ -481,7 +489,10 @@ def noted(reading, which, program):
     try:
         desk.opened(f"{reading}-{which}", program)
     except OSError as error:  # the exercise matters more
-        print(f"this work won't be counted: {error}", flush=True)
+        say = f"this work won't be counted: {error.strerror}"
+        print(say, flush=True)
+        # On screen too, over the status line of the window that is about to open.
+        tmux("display-message", "-d", "15000", say)
         return ()
     return (f"SCRATCH_LOG={log}",)
 
@@ -650,6 +661,8 @@ def serve(name, session):
 def main(args):
     if args[:1] == ["_serve"] and len(args) == 3:
         return serve(*args[1:])
+    if args in (["pair"], ["week"]) and (READINGS / args[0] / "reading.typ").exists():
+        raise Trouble(f"`reading {args[0]}` is a command. Give your reading of that name another: mv ~/readings/{args[0]} ~/readings/NAME")
     if args == ["_send"]:
         return desk.send() if desk.TOKEN.exists() else None
     if args == ["pair"]:

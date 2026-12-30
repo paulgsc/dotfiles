@@ -20,8 +20,12 @@ def ran(up, started, status=0, sha=CHANGED, boot=A, name="main.rs"):
     return f"T{up} {boot} {up} ran {started} {status} {sha} {name}"
 
 
+def whole(lines):
+    return [f"{line}\n" for line in lines]
+
+
 def made(*lines):
-    return [(each.at, each.last - each.began, each.runs, each.done) for each in desk.stretches(lines)]
+    return [(each.at, each.last - each.began, each.runs, each.done) for each in desk.stretches(whole(lines))]
 
 
 class Stretches(unittest.TestCase):
@@ -39,7 +43,7 @@ class Stretches(unittest.TestCase):
         self.assertEqual(made(run(100, at="2027-"), run(400, at="2026-")), [("2027-100", 300, 2, False)])
 
     def test_done_is_its_own_file_changed_and_ending_well(self):
-        done = lambda *lines: any(each.done for each in desk.stretches(lines))
+        done = lambda *lines: any(each.done for each in desk.stretches(whole(lines)))
         self.assertTrue(done(opened(0), run(1), ran(2, 1)))
         self.assertFalse(done(opened(0), run(1, GIVEN), ran(2, 1, sha=GIVEN)), "as given, as an exercise that already runs is")
         self.assertFalse(done(opened(0), run(1), ran(2, 1, 101)), "a panic")
@@ -54,7 +58,36 @@ class Stretches(unittest.TestCase):
 
     def test_more_log_never_changes_one_that_is_over(self):
         lines = [opened(0), run(5), ran(6, 5), run(300), ran(9999, 300), opened(10000), run(10001)]
-        self.assertEqual(desk.stretches(lines)[0], desk.stretches(lines[:4])[0])
+        self.assertEqual(desk.stretches(whole(lines))[0], desk.stretches(whole(lines[:4]))[0])
+
+
+    def test_opening_one_and_changing_nothing_is_no_work(self):
+        self.assertEqual(made(opened(0), run(1, GIVEN), ran(2, 1, sha=GIVEN)), [("T0", 1, 0, False)])
+        # One that was done, only looked at again: nothing new is said of it.
+        again = made(opened(0), run(1, GIVEN), run(50), ran(51, 50), opened(5000), run(5001), ran(5002, 5001))
+        self.assertEqual(again, [("T0", 50, 1, True), ("T5000", 1, 0, False)])
+        # Changed while it was closed, or changed after opening: that is work.
+        self.assertEqual(made(opened(0), run(1)), [("T0", 1, 1, False)])
+        self.assertEqual(made(opened(0), run(1, GIVEN), run(99)), [("T0", 99, 1, False)])
+
+    def test_a_line_cut_short_never_counts_not_even_once_more_is_written(self):
+        log = desk.LOGS / "2026-w47-TB-101-9.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        start = "".join(whole([run(100), run(200)]))
+        want = desk.stretches(start.splitlines(keepends=True))
+        for tail in (run(300)[:n] for n in range(1, len(run(300)) + 1)):
+            log.write_text(start + tail)
+            self.assertEqual(desk.stretches(log.read_text().splitlines(keepends=True)), want, tail)
+            desk.opened(log.stem, "given")
+            self.assertEqual(desk.stretches(log.read_text().splitlines(keepends=True))[0], want[0], tail)
+            self.assertEqual(len(desk.stretches(log.read_text().splitlines(keepends=True))), 2, tail)
+        log.unlink()
+
+    def test_one_is_told_only_once_nothing_can_still_join_it(self):
+        each = desk.stretches(whole([run(0)]))[0]
+        self.assertFalse(each.over(A, desk.QUIET + 1))
+        self.assertTrue(each.over(A, desk.QUIET + desk.SETTLED + 1))
+        self.assertTrue(each.over(B, 5))
 
 
 unittest.main()

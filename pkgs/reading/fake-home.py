@@ -14,6 +14,13 @@ class Home(http.server.BaseHTTPRequestHandler):
         path = self.path.removeprefix("/api/v1")
         if mode == "down":
             return self.say(503, {})
+        if mode == "cut":  # an answer that ends before it said it would
+            self.send_response(503)
+            self.send_header("Content-Length", "99")
+            self.end_headers()
+            return self.wfile.write(b"{")
+        if mode in ("{}", "[1]", "<p>"):
+            return self.say(200, mode.encode())
         if path == "/auth/desk/finish":
             good = json.loads(body) == {"code": CODE}
             return self.say(200, {"token": TOKEN, "expiresAt": 1800000000000}) if good else self.say(422, {})

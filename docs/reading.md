@@ -121,13 +121,15 @@ Working an exercise of a week is counted by itself: from opening it to its last 
 any pause longer than ten minutes. The time after the last run isn't counted, and neither is
 reading the page, which can't be seen. An exercise is done once a program changed from the page's
 compiles, runs and exits 0. A run still going ten minutes after the last thing you did there
-comes too late to say so.
+comes too late to say so. Opening an exercise runs it by itself, which isn't counted while its
+file is unchanged.
 
 Home is told which exercise, when, for how long, how many runs, and whether it was done. Never
 what you typed. That is worked out from a log in `~/.local/share/rr/log`, which holds the times,
 each run's exit status and a hash of the file, and stays on this machine.
 
-Every five minutes, `reading-send` (a user timer) tells home of work that is over. What home hasn't
+Every five minutes, `reading-send` (a user timer) tells home of work that is over, eleven minutes
+after the last thing you did there. What home hasn't
 answered that it has stays here and goes again. If it can't be told, opening a reading says how
 much waits and why, and `journalctl --user -u reading-send` has each try.
 

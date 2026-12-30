@@ -21,6 +21,13 @@ WEEK = re.compile("[0-9]{4}-w[0-9]{2}")
 EXERCISE = re.compile(r"([0-9]{4}-w[0-9]{2})-([A-Z][A-Z0-9]{0,5}-[0-9]{1,6})-([1-9][0-9]?)")
 # A pause longer than this ends a stretch, and isn't counted.
 QUIET = 600
+# Home keeps a stretch as it is first told, so one waits this much longer: a run takes its
+# time a moment before it writes its line.
+SETTLED = 60
+# What a line cut short, as a crash does, is ended with, so that it is never read as a whole one.
+CUT = " cut short\n"
+SCHEMA = "some-ui.rust-desk-week/1"
+BEFORE = ".week.before.json"
 
 
 class Problem(Exception):
@@ -34,21 +41,19 @@ def ask(method, path, body=None, headers=(), paired=True):
     """(status, headers, bytes) of home's answer."""
     request = urllib.request.Request(API + path, method=method, headers=dict(headers))
     if paired:
-        try:
-            request.add_unredirected_header("Authorization", f"Desk {TOKEN.read_text().strip()}")
-        except OSError:
-            raise Problem("this machine isn't paired with home: run `reading pair`") from None
+        request.add_unredirected_header("Authorization", f"Desk {token()}")
     if body is not None:
         request.data = json.dumps(body).encode()
         request.add_header("Content-Type", "application/json")
     # No proxy and no redirect: home is this machine, and the token goes nowhere else.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Stay)
     try:
-        with opener.open(request, timeout=5) as answer:
+        try:
+            answer = opener.open(request, timeout=5)
+        except urllib.error.HTTPError as refusal:
+            answer = refusal
+        with answer:
             status, headers, got = answer.status, answer.headers, answer.read()
-    except urllib.error.HTTPError as error:
-        with error:
-            status, headers, got = error.code, error.headers, error.read()
     except (OSError, http.client.HTTPException):
         raise Problem("home didn't answer") from None
     if status == 401 and paired:
@@ -56,6 +61,29 @@ def ask(method, path, body=None, headers=(), paired=True):
     if status == 429 or status >= 500:
         raise Problem(f"home couldn't take it just now ({status})")
     return status, headers, got
+
+
+def token():
+    try:
+        kept = TOKEN.read_text().strip()
+    except (OSError, ValueError):
+        kept = ""
+    if not kept:
+        raise Problem("this machine isn't paired with home: run `reading pair`")
+    if not re.fullmatch(r"[\w-]+", kept, re.ASCII):  # said without it: a header's own complaint would print it
+        raise Problem("this machine's pairing is damaged: run `reading pair`")
+    return kept
+
+
+def understood(got):
+    """The object home answered with."""
+    try:
+        answer = json.loads(got)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        raise Problem("home's answer couldn't be read")
+    return answer
 
 
 class Stay(urllib.request.HTTPRedirectHandler):
@@ -88,7 +116,9 @@ def pair():
         raise Problem("home doesn't know that code. Ask for a new one, and type it here")
     if status != 200:
         raise Problem(f"home refused to pair ({status})")
-    answer = json.loads(got)
+    answer = understood(got)
+    if not (isinstance(answer.get("token"), str) and isinstance(answer.get("expiresAt"), int)):
+        raise Problem("home's answer couldn't be read")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     write(TOKEN, answer["token"].encode())
     LAST_PROBLEM.unlink(missing_ok=True)
@@ -103,25 +133,47 @@ def newest_week():
     status, _, got = ask("GET", "/rust-desk/weeks")
     if status != 200:
         raise Problem(f"home didn't list its weeks ({status})")
-    return next((week for week in json.loads(got)["weeks"] if WEEK.fullmatch(week)), None)
+    weeks = understood(got).get("weeks")
+    if not isinstance(weeks, list):
+        raise Problem("home's answer couldn't be read")
+    return next((week for week in weeks if isinstance(week, str) and WEEK.fullmatch(week)), None)
 
 
 def fetch_week(week, folder):
-    """Brings the week's file here if home's is newer."""
+    """Brings the week's file here if home's is newer, and says whether it was.
+
+    The one it replaces is kept beside it until the new one is known to draw (`put_back`).
+    """
     held, tag = folder / "week.json", folder / ".week.etag"
     headers = {"If-None-Match": tag.read_text()} if held.exists() and tag.exists() else {}
     status, answered, got = ask("GET", f"/rust-desk/weeks/{week}", headers=headers)
     if status == 304:
-        return
+        return False
     if status == 404:
         raise Problem(f"home has no week {week}")
     if status != 200:
         raise Problem(f"home didn't give the week {week} ({status})")
-    json.loads(got)  # never half a file
+    answer = understood(got)
+    if answer.get("schema") != SCHEMA:
+        raise Problem(f"home's {week} is in a format this version of `reading` doesn't know")
+    if answer.get("id") != week:
+        raise Problem("home's answer couldn't be read")
     tag.unlink(missing_ok=True)  # so that a file and another file's tag never stand together
+    if held.exists():
+        write(folder / BEFORE, held.read_bytes(), 0o644)
     write(held, got, 0o644)
     if answered["ETag"]:
         write(tag, answered["ETag"].encode(), 0o644)
+    return True
+
+
+def put_back(folder):
+    """The week as it was before the last fetch, and whether there was one."""
+    if not (folder / BEFORE).exists():
+        return False
+    (folder / ".week.etag").unlink(missing_ok=True)
+    os.replace(folder / BEFORE, folder / "week.json")
+    return True
 
 
 # --- what was worked -------------------------------------------------------
@@ -146,8 +198,10 @@ def opened(name, program):
     if log:
         log.parent.mkdir(parents=True, exist_ok=True)
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        with open(log, "a") as file:
-            file.write(f"{now} {boot()} {uptime()} open {hashlib.sha256(program.encode()).hexdigest()}\n")
+        with open(log, "a+b") as file:
+            if file.seek(0, os.SEEK_END) and file.seek(-1, os.SEEK_END) >= 0 and file.read() != b"\n":
+                file.write(CUT.encode())
+            file.write(f"{now} {boot()} {uptime()} open {hashlib.sha256(program.encode()).hexdigest()}\n".encode())
 
 
 @dataclasses.dataclass
@@ -162,22 +216,26 @@ class Stretch:
     done: bool = False
 
     def over(self, boot_now, uptime_now):
-        return self.boot != boot_now or uptime_now - self.last > QUIET
+        return self.boot != boot_now or uptime_now - self.last > QUIET + SETTLED
 
 
 def stretches(lines):
-    """The log's stretches, in order. The same log always gives the same ones.
+    """The stretches in a log's whole lines, in order. The same log always gives the same ones.
 
     Opening an exercise and starting a run are what counts as working. Lengths come from the
     machine's uptime, so setting the clock doesn't change them, and none spans a boot.
     """
-    found, given, runs = [], set(), {}
+    found, given, seen, runs = [], set(), set(), {}
+    just_opened = False
     for line in lines:
+        if not line.endswith("\n") or line.endswith(CUT):
+            continue
         try:
-            at, boot_id, up, what, *rest = line.split(" ")
-            up = float(up)
+            at, boot_id, up, what, *rest = line[:-1].split(" ")
+            began, up = up, float(up)
             if what == "open":
                 given.add(rest[0])
+                just_opened = True
             elif what == "ran":
                 started, status, sha, name = rest
                 ours = runs.get((boot_id, started))
@@ -188,7 +246,7 @@ def stretches(lines):
                 continue
             elif what != "run":
                 continue
-        except ValueError:  # a line cut short when the machine went down
+        except (ValueError, IndexError):
             continue
         now = found[-1] if found else None
         if not now or now.boot != boot_id or up - now.last > QUIET:
@@ -196,22 +254,34 @@ def stretches(lines):
             found.append(now)
         now.last = max(now.last, up)  # two lines written at once may be out of order
         if what == "run":
-            now.runs += 1
-            runs[boot_id, line.split(" ")[2]] = now
+            # Opening an exercise runs it by itself: no work, unless its file is a new one.
+            if not (just_opened and rest[0] in given | seen):
+                now.runs += 1
+                runs[boot_id, began] = now
+            seen.add(rest[0])
+            just_opened = False
     return found
 
 
 def waiting():
-    """(sent file, body) for each stretch that is over and home hasn't answered for."""
+    """(sent file, body) for each stretch that is over and home hasn't answered for.
+
+    An exercise whose files here can't be read gives (None, the Problem), and the others go on.
+    """
     boot_now, uptime_now = boot(), float(uptime())
     for log in sorted(LOGS.glob("*.log")):
         named = EXERCISE.fullmatch(log.stem)
         if not named:
             continue
         sent = log.with_suffix(".sent")
-        known = set(sent.read_text().splitlines()) if sent.exists() else set()
-        for each in stretches(log.read_text(errors="replace").splitlines()):
-            # Opened and not run is no work to tell of.
+        try:
+            known = set(sent.read_text(errors="replace").splitlines()) if sent.exists() else set()
+            lines = log.read_text(errors="replace").splitlines(keepends=True)
+        except OSError as error:
+            yield None, Problem(f"couldn't read what was worked on {log.stem}: {error.strerror}")
+            continue
+        for each in stretches(lines):
+            # Opened and nothing changed is no work to tell of.
             if not each.runs or not each.over(boot_now, uptime_now):
                 continue
             # From the log alone, so that telling home again is telling it the same.
@@ -223,7 +293,7 @@ def waiting():
                     "ticket": named[2],
                     "exercise": int(named[3]),
                     "at": each.at,
-                    "seconds": min(int(each.last - each.began), 86400),
+                    "seconds": min(int(each.last - each.began), 86400),  # the most home takes, as of runs
                     "runs": min(each.runs, 10000),
                     "done": each.done,
                 }
@@ -234,24 +304,40 @@ def send():
     refused = None
     try:
         for sent, body in waiting():
+            if sent is None:
+                refused = body
+                continue
             status, _, _ = ask("POST", "/rust-desk/stretches", body)
             if status not in (200, 201):  # the others still go
                 refused = Problem(f"home refused work on {body['week']} {body['ticket']}, exercise {body['exercise']} ({status})")
                 continue
-            with open(sent, "a") as file:
-                file.write(f"{body['id']}\n")
-                file.flush()
-                os.fsync(file.fileno())
+            try:
+                with open(sent, "a") as file:
+                    file.write(f"{body['id']}\n")
+                    file.flush()
+                    os.fsync(file.fileno())
+            except OSError as error:  # home has it, and is told the same again
+                refused = Problem(f"couldn't note that home has work on {body['week']}: {error.strerror}")
         if refused:
             raise refused
         LAST_PROBLEM.unlink(missing_ok=True)
     except Problem as problem:
-        write(LAST_PROBLEM, f"{problem}\n".encode())
+        try:
+            write(LAST_PROBLEM, f"{problem}\n".encode())
+        except OSError:
+            pass  # it is said below all the same
         raise
 
 
 def unsent():
     """What to say about work home doesn't have yet, or None while nothing is wrong."""
-    if LAST_PROBLEM.exists() and (count := sum(1 for _ in waiting())):
-        return f"{count} {'stretch' if count == 1 else 'stretches'} of work not at home yet: {LAST_PROBLEM.read_text().strip()}"
-    return None
+    try:
+        if not LAST_PROBLEM.exists():
+            return None
+        why = LAST_PROBLEM.read_text(errors="replace").strip()
+        count = sum(1 for sent, _ in waiting() if sent)
+    except OSError as error:
+        return f"couldn't tell what work home has: {error.strerror}"
+    if count:
+        return f"{count} {'stretch' if count == 1 else 'stretches'} of work not at home yet: {why}"
+    return why if why.startswith("couldn't read") else None

@@ -445,7 +445,23 @@ say 2026-w47; same "a newer revision replaces it" 1 "$(grep -c NEWER "$HOME/read
 say 2026-w47; same "and an unchanged one isn't sent again" 1 "$(tail -1 "$T/home-is/asked" | grep -c 'GET /api/v1/rust-desk/weeks/2026-w47')"
 echo down >"$T/home-is/mode"; say 2026-w47; same "with home away, the week that is here opens" 0 "$(cat "$T/done")"
 has "and it says so" "Opened as it is here: home couldn't take it just now (503)" "$(cat "$T/said")"
-say week; same "by \`week\` too" 0 "$(cat "$T/done")"
+good=$(sha256sum <"$HOME/readings/2026-w47/week.json")
+for mode in cut '{}' '[1]' '<p>'; do
+  echo "$mode" >"$T/home-is/mode"
+  for name in week 2026-w47; do say $name; same "nor does an answer of $mode stop \`reading $name\`" "0 $good" "$(cat "$T/done") $(sha256sum <"$HOME/readings/2026-w47/week.json")"; done
+done
+has "which says so" "Opened as it is here: home's answer couldn't be read" "$(cat "$T/said")"
+echo up >"$T/home-is/mode"; sed 's#rust-desk-week/1#rust-desk-week/2#' "$here/week-sample.json" >"$T/home-is/week"
+say 2026-w47; same "a week in a newer format leaves the one here" "0 $good" "$(cat "$T/done") $(sha256sum <"$HOME/readings/2026-w47/week.json")"
+has "and says why" "in a format this version of \`reading\` doesn't know" "$(cat "$T/said")"
+sed '0,/"id": "TB-101"/s//"best": "A", &/' "$here/week-sample.json" >"$T/home-is/week"
+say 2026-w47; same "so does one that can't be drawn" "0 $good" "$(cat "$T/done") $(sha256sum <"$HOME/readings/2026-w47/week.json")"
+has "and that is said" "Opened as it was here before. Of home's newer one: this week can't be drawn" "$(cat "$T/said")"
+printf 'the-desks\ntoken' >"$token.odd"; cp "$token" "$T/token"; mv "$token.odd" "$token"
+say 2026-w47; has "a damaged pairing is said" "pairing is damaged" "$(cat "$T/said")"; hasnt "without the token" "the-desks" "$(cat "$T/said")"; cp "$T/token" "$token"
+mkdir -p "$HOME/readings/week"; echo "= Mine" >"$HOME/readings/week/reading.typ"
+say week; has "a reading of mine named like a command is said, not hidden" "is a command" "$(cat "$T/said")"; rm -r "$HOME/readings/week"
+echo down >"$T/home-is/mode"
 
 log=$HOME/.local/share/rr/log/2026-w47-TB-101-1.log
 same "an exercise opens with home away" 200 "$(exercise "$(key)" TB-101 1)"; wait_window TB-101-1
@@ -466,6 +482,12 @@ before=$(told); echo up >"$T/home-is/mode"; send && ok "and with home back, it g
 send; same "once" $((before + 1)) "$(told)"
 same "with these facts and no others" '"week": "2026-w47", "ticket": "TB-101", "exercise": 1, "at": "2026-11-17T10:00:00.000Z", "seconds": 10, "runs": 2, "done": true}' "$(grep POST.*stretches "$T/home-is/asked" | tail -1 | sed 's/.*{"id": "[0-9a-f-]*", //')"
 same "under the same id each time" 1 "$(grep POST.*stretches "$T/home-is/asked" | grep -o '"id": "[^"]*"' | sort -u | wc -l)"
+other=${log/TB-101-1/TB-101-2}; sed 's/earlier/other/' "$log" | grep other >"$other"; mkdir "${other%.log}.sent"
+printf '%s\n' "2026-11-18T10:00:00.000Z later 50.00 run $sha main.rs" >"${log/TB-101-1/TB-102-1}"
+before=$(told); send && fail "a file here that can't be read passed" || has "what can't be read here is said" "couldn't read what was worked on 2026-w47-TB-101-2" "$(cat "$T/said")"
+same "and the rest still goes" $((before + 1)) "$(told)"
+say 2026-w47; same "and no reading is stopped by it" 0 "$(cat "$T/done")"; has "which says it" "couldn't read what was worked on" "$(cat "$T/said")"
+rm -r "${other%.log}.sent" "$other" "${log/TB-101-1/TB-102-1}"*; send; before=$(told)
 say 2026-w47; hasnt "then nothing is said to wait" "not at home" "$(cat "$T/said")"; say stop
 kill $fake
 echo "all good"
