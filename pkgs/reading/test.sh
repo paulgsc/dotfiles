@@ -137,6 +137,15 @@ same "a click there works too" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
 until_ok grep -q "cut off" "$notes"
 same "the note cut off by the switch was kept" 1 "$(grep -c '^cut off$' "$notes")"
 
+# A note dropped by leaving Vim altogether stays dropped.
+vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="a.ts"{print $1}'); until_ok ready
+tmux send-keys -t "$vim" '\' n; until_ok shows INSERT
+tmux send-keys -t "$vim" "let go"; until_ok grep -rq "let go" "$HOME/readings/drafts"
+tmux send-keys -t "$vim" Escape ":qa!" Enter; sleep 1
+same "the next click opens again" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
+wait_window a.ts; vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="a.ts"{print $1}'); until_ok ready; sleep 0.5
+same "a note dropped with :qa! doesn't come back" "" "$(grep -rl "let go" "$notes" "$HOME/readings/drafts" || true)"
+
 # Unsaved work stops everything, until it is saved.
 sleep 1
 vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="second-one"{print $1}')

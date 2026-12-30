@@ -34,7 +34,15 @@ function! s:Note(first, last) abort
   autocmd TextChanged,TextChangedI,TextChangedP <buffer> call s:Draft()
   autocmd BufWriteCmd <buffer> call s:Keep()
   autocmd BufWipeout <buffer> call delete(getbufvar(str2nr(expand('<abuf>')), 'draft'))
+  " Leaving Vim drops it too, unless Vim is being killed.
+  autocmd VimLeavePre * if !v:dying | call s:DropDrafts() | endif
   startinsert
+endfunction
+
+function! s:DropDrafts() abort
+  for l:draft in glob(s:drafts . getpid() . '-*.md', 1, 1)
+    call delete(l:draft)
+  endfor
 endfunction
 
 function! s:Draft() abort
@@ -66,8 +74,18 @@ function! s:Recover() abort
       continue
     endif
     let l:mine = l:draft . '.' . getpid()
-    if rename(l:draft, l:mine) == 0 && s:Append(readfile(l:mine))
+    if rename(l:draft, l:mine) != 0
+      continue
+    endif
+    let l:kept = 0
+    try
+      let l:kept = s:Append(readfile(l:mine))
+    catch
+    endtry
+    if l:kept
       call delete(l:mine)
+    else
+      call rename(l:mine, l:draft)
     endif
   endfor
 endfunction
