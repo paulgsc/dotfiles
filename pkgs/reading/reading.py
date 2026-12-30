@@ -21,11 +21,16 @@ KEPT = HOME / ".cache" / "readings"
 TEMPLATE = pathlib.Path(__file__).with_name("template.typ")
 # `reading practice` starts from this instead: seven steps to learn the note keys.
 PRACTICE = pathlib.Path(__file__).with_name("practice.typ")
+# A folder with a week.json, Rust Rounds' week as home gives it to the desk, starts from this:
+# the page is drawn from that file, and nothing in it is written by hand.
+WEEK = pathlib.Path(__file__).with_name("week.typ")
 # \n on a line of code writes a note in ~/readings/notes.md.
 NOTES = pathlib.Path(__file__).with_name("note.vim")
 # An exercise's folder, kept: the one Rust Rounds' own commands use on this machine
 # (some-ui, packages/ui/rust-rounds/src/lib/box-commands), so both open the same work.
-DESK = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "rr" / "desk"
+DESK = pathlib.Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "rr" / "desk"
+# Where those commands kept it before: a cache, which may be cleared.
+DESK_BEFORE = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "rr" / "desk"
 # The scratchpad (docs/rust-scratchpad.md), on a folder it keeps. The variable is for tests.
 SCRATCH = [os.environ["READING_SCRATCH"]] if "READING_SCRATCH" in os.environ else ["nix", "develop", "github:paulgsc/scratch#scratchpad", "-c", "scratch"]
 # The only repositories a link may open, each checked out at ~/dev/<name>.
@@ -183,8 +188,12 @@ def open_one(name):
 
     source = READINGS / name / "reading.typ"
     if not source.exists():
+        week = (source.parent / "week.json").exists()
+        if not week and re.fullmatch("[0-9]{4}-w[0-9]{2}", name):
+            raise Trouble(f"the week {name} isn't on this machine")
         source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_text((PRACTICE if name == "practice" else TEMPLATE).read_text().replace("@NAME@", name))
+        page = WEEK if week else PRACTICE if name == "practice" else TEMPLATE
+        source.write_text(page.read_text().replace("@NAME@", name))
         print(f"New reading: ~/{source.relative_to(HOME)}")
 
     ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
@@ -371,6 +380,23 @@ def starter(name, exercise):
     return None
 
 
+def desk_folder(name):
+    """The exercise's kept folder, with what an older command left in the cache brought here first."""
+    folder, before = DESK / name, DESK_BEFORE / name
+    if before.is_dir() and not before.is_symlink() and before != folder:
+        if any(before.glob(".*.sw?")):  # open in a Vim now, or one died there: moving it would lose text
+            if not folder.exists():
+                return before
+        else:
+            # Never into a folder that is there: then it goes beside, and both are kept.
+            to = next((each for each in (folder, DESK / f"{name}-from-cache") if not each.exists()), None)
+            if to:
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(before, to)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def show_exercise(click, exercise, session, tag):
     """Its scratchpad, in a window of its own: the one it has, or a new one on its kept folder."""
     global newest
@@ -388,9 +414,8 @@ def show_exercise(click, exercise, session, tag):
                 tmux("select-pane", "-t", pane)
                 break
         else:
-            folder = DESK / f"{tag}-{which}"
             try:
-                folder.mkdir(parents=True, exist_ok=True)
+                folder = desk_folder(f"{tag}-{which}")
                 with tempfile.NamedTemporaryFile("w", dir=folder, prefix=".main.") as part:
                     part.write(program)
                     part.flush()
@@ -399,8 +424,8 @@ def show_exercise(click, exercise, session, tag):
                         os.link(part.name, folder / "main.rs")  # whole, and never over one already there
                     except FileExistsError:
                         pass
-            except OSError as error:
-                raise Trouble(f"couldn't make the exercise's folder: {error.strerror}") from None
+            except (OSError, shutil.Error) as error:
+                raise Trouble(f"couldn't make the exercise's folder: {error}") from None
             # A shell around it only so that what went wrong stays on screen.
             held_open = '"$@" || { echo "The scratchpad didn\'t open. Enter closes this window."; read -r _; }'
             pane = new_pane(session, which, tag, ["/bin/sh", "-c", held_open, "sh", *SCRATCH, "keep", str(folder)], front=True)

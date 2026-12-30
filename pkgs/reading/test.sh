@@ -6,6 +6,7 @@
 set -euo pipefail
 
 reading=$(readlink -f "$1")
+here=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/reading-test.XXXXXX")
 export HOME=$T/home TMUX_TMPDIR=$T TERM=xterm-256color
 export READING_PAGE_PORT=${READING_PAGE_PORT:-3173} READING_OPENER_PORT=${READING_OPENER_PORT:-3172}
@@ -255,7 +256,7 @@ fn main() {
 TYP
 same "the page's exercise links are drawn" 2 "$(typst query "$HOME/readings/week/reading.typ" link --field dest | grep -o 'ticket=' | wc -l)"
 say week; same "a page with exercises opens" 0 "$(cat "$T/done")"
-k=$(key); desk=$HOME/.cache/rr/desk
+k=$(key); desk=$HOME/.local/share/rr/desk before=$HOME/.cache/rr/desk
 exercise() { curl -s -m 30 -o "$T/body" -w '%{http_code}' "$opener/open?key=$1&ticket=$2&n=$3${4:-}"; }
 pads() { tmux list-panes -a -F '#{pane_id} #{@reading-exercise}' | awk -v which="$1" '$2==which{print $1}' | paste -sd' '; }
 same "the wrong key is refused" 403 "$(exercise "$one" QM-311 1)"
@@ -312,4 +313,38 @@ echo '#nosuch' >>"$HOME/readings/week/reading.typ"
 same "a page with a mistake says so" 500 "$(exercise "$(key)" QM-311 1)"
 has "in plain words" "the page has a mistake" "$(cat "$T/body")"
 say stop
+
+# A folder an older command left in the cache is brought over, and never over another.
+rm "$HOME/readings/week/reading.typ"; say week; say stop
+echo '#for n in range(3, 7) { exercise("QM-311", n, "Moved", "fn main() {}") }' >>"$HOME/readings/week/reading.typ"
+left() { mkdir -p "$before/week-QM-311-$1"; echo "// $2" >"$before/week-QM-311-$1/main.rs"; }
+left 3 "worked in the cache"; left 4 older; left 5 "open now"; touch "$before/week-QM-311-5/.main.rs.swp"
+mkdir -p "$desk/week-QM-311-4"; echo "// newer" >"$desk/week-QM-311-4/main.rs"
+say week; k=$(key)
+for n in 3 4 5; do same "exercise $n opens" 200 "$(exercise "$k" QM-311 $n)"; done
+same "work in the old place is moved" "// worked in the cache" "$(cat "$desk/week-QM-311-3/main.rs")"
+[ ! -e "$before/week-QM-311-3" ] && ok "and not left behind" || fail "still in the cache"
+same "one in both places keeps both" "// newer // older" "$(cat "$desk/week-QM-311-4/main.rs") $(cat "$desk/week-QM-311-4-from-cache/main.rs")"
+[ ! -e "$desk/week-QM-311-5" ] && ok "one a Vim has open there is used where it is" || fail "moved from under a Vim"
+same "and is as it was" "// open now" "$(cat "$before/week-QM-311-5/main.rs")"
+rm "$before/week-QM-311-5/.main.rs.swp"; tmux kill-window -t mine:QM-311-5; say stop
+
+# Rust Rounds' week, drawn from its file.
+say 2026-w47; same "a week that isn't here isn't made up" 1 "$(cat "$T/done")"
+has "and it says so" "isn't on this machine" "$(cat "$T/said")"
+page_dir=$HOME/readings/2026-w47; mkdir -p "$page_dir"; cp "$here/week-sample.json" "$page_dir/week.json"
+say 2026-w47; same "a week that is here opens" 0 "$(cat "$T/done")"
+drawn() { typst compile "$page_dir/reading.typ" "$T/$1.pdf" 2>"$T/said"; }
+drawn one && drawn two && same "the same week is the same page, byte for byte" "$(sha256sum <"$T/one.pdf")" "$(sha256sum <"$T/two.pdf")"
+same "its Rust exercises open, and only those" "TB-101-1 TB-101-2 TB-101-3 TB-102-1 TB-103-1" "$(typst query "$page_dir/reading.typ" '<exercise>' --field value | python3 -c 'import json,sys; print(*(e["ticket"] + "-" + str(e["n"]) for e in json.load(sys.stdin)))')"
+same "code in it is a code link" 2 "$(typst query "$page_dir/reading.typ" link --field dest | grep -o 'at=' | wc -l)"
+same "an exercise in it opens" 200 "$(exercise "$(key)" TB-101 1)"
+wait_window TB-101-1; has "on the week's own folder" "struct Foo" "$(cat "$desk/2026-w47-TB-101-1/main.rs")"
+say stop
+for field in expect ran bestFit best; do
+  sed "0,/\"id\": \"TB-101\"/s//\"$field\": \"E0507\", &/" "$here/week-sample.json" >"$page_dir/week.json"
+  drawn no && fail "drew a page with a ticket's $field" || has "a ticket's $field stops the page" "holds a ticket's answer" "$(cat "$T/said")"
+done
+sed 's#some-ui.rust-desk-week/1#some-ui.rust-desk-week/2#' "$here/week-sample.json" >"$page_dir/week.json"
+drawn no && fail "drew an unknown format" || has "an unknown format is refused in words" "a format this page doesn't know" "$(cat "$T/said")"
 echo "all good"
