@@ -85,6 +85,10 @@ One discoverable, tab-completable entry point:
 
 ## Active-buffer lease
 
+`let g:typst_preview_auto = 0` turns the automatic start off and leaves
+`:TypstPreview start` working. `reading` sets it, because it runs a page of
+its own ([reading.md](reading.md)).
+
 The preview follows the current *ordinary* Typst file, not "whatever was
 opened first" (the [previous
 behavior](https://github.com/paulgsc/dotfiles/pull/43) kept one preview

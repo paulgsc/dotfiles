@@ -1,0 +1,402 @@
+# reading: a Typst page with links into code. docs/reading.md
+#
+#   reading          list my readings
+#   reading NAME     open one, or make it from template.typ
+#   reading practice seven steps to learn the note keys
+#   reading stop     close everything it started, and nothing else
+#
+# Every tmux pane it opens carries the pane option @reading, and only those are ever
+# closed. One of them runs `reading _serve`: the live page (tinymist) and the opener,
+# which turns a click on a code link into a read-only Vim at that line.
+import collections, ctypes, fcntl, hmac, http.client, http.server, json, os, pathlib, re, secrets
+import shutil, signal, socket, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlparse
+
+HOME = pathlib.Path.home()
+READINGS = HOME / "readings"
+KEPT = HOME / ".cache" / "readings"
+TEMPLATE = pathlib.Path(__file__).with_name("template.typ")
+# `reading practice` starts from this instead: seven steps to learn the note keys.
+PRACTICE = pathlib.Path(__file__).with_name("practice.typ")
+# \n on a line of code writes a note in ~/readings/notes.md.
+NOTES = pathlib.Path(__file__).with_name("note.vim")
+# The only repositories a link may open, each checked out at ~/dev/<name>.
+REPOS = ("some-ui", "server")
+# Fixed, because the ssh config forwards them. The variables are for tests.
+PAGE = int(os.environ.get("READING_PAGE_PORT", "3143"))
+OPENER = int(os.environ.get("READING_OPENER_PORT", "3142"))
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+USAGE = "usage: reading [NAME | stop]"
+
+
+class Trouble(Exception):
+    """Something to tell the person, in one line."""
+
+
+# --- tmux ------------------------------------------------------------------
+
+
+def tmux(*args):
+    ran = subprocess.run(["tmux", *args], capture_output=True, text=True)
+    if ran.returncode:
+        raise Trouble(f"tmux {args[0]}: {ran.stderr.strip()}")
+    return ran.stdout.strip()
+
+
+def new_pane(session, title, tag, argv, env=(), front=False):
+    """A new window running argv itself (no shell in between), tagged as ours."""
+    given = [part for pair in env for part in ("-e", pair)]
+    where = [] if front else ["-d"]
+    pane = tmux("new-window", *where, "-P", "-F", "#{pane_id}", "-t", f"{session}:", "-n", title, *given, "--", *argv)
+    tmux("set-option", "-p", "-t", pane, "@reading", tag)
+    return pane
+
+
+def our_panes():
+    """{pane id: (tag, pid)}. No server running means no panes."""
+    ran = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{@reading}"], capture_output=True, text=True)
+    rows = [row.split(" ", 2) for row in ran.stdout.splitlines()]
+    return {pane: (tag, int(pid)) for pane, pid, tag in rows if tag}
+
+
+# --- stopping --------------------------------------------------------------
+
+
+def family(pid):
+    yield pid
+    try:
+        children = pathlib.Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+    except OSError:
+        return
+    for child in children:
+        yield from family(int(child))
+
+
+def modified(swap):
+    """The first block of a Vim swap file, if its buffer has unsaved changes.
+
+    Vim marks it with 0x55 at byte 1007. The process is at byte 24 and the file's name at
+    byte 108 (struct block0, memline.c).
+    """
+    with open(swap, "rb") as file:
+        head = file.read(1008)
+    return head if len(head) == 1008 and head.startswith(b"b0") and head[1007] == 0x55 else None
+
+
+def unsaved(pid):
+    """Files with unsaved changes in the Vims under pid, which keep their swap files open."""
+    for each in family(pid):
+        try:
+            links = list(pathlib.Path(f"/proc/{each}/fd").iterdir())
+        except OSError:
+            continue
+        for link in links:
+            try:
+                target = os.readlink(link)
+                if not re.search(r"\.s[a-z]{2}$", target):
+                    continue
+                head = modified(link)
+            except OSError:
+                continue
+            if head:
+                yield head[108:1007].split(b"\0")[0].decode(errors="replace") or "a file with no name"
+
+
+def notes_left():
+    """Swap files with notes that a dead Vim never saved. The next Vim wouldn't mention them."""
+    for swap in sorted(READINGS.glob(".notes.md.s[a-z][a-z]")):
+        head = modified(swap)
+        if head and not pathlib.Path(f"/proc/{int.from_bytes(head[24:28], 'little')}").exists():
+            yield swap
+
+
+def stop():
+    panes = our_panes()
+    waiting = sorted({name for _, pid in panes.values() for name in unsaved(pid)})
+    if waiting:
+        raise Trouble(f"not saved in Vim yet: {', '.join(waiting)}. Save it (:w) or drop it (:q!), then try again")
+    here = os.environ.get("TMUX_PANE")
+    for pane in sorted(panes, key=lambda pane: pane == here):  # our own pane last
+        subprocess.run(["tmux", "kill-pane", "-t", pane], capture_output=True)
+    return len(panes)
+
+
+def free(port):
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def wait_free():
+    until = time.monotonic() + 5
+    while busy := [port for port in (PAGE, OPENER) if not free(port)]:
+        if time.monotonic() > until:
+            raise Trouble(f"port {' and '.join(map(str, busy))} is used by something reading didn't start, so nothing was opened")
+        time.sleep(0.1)
+
+
+# --- the commands ----------------------------------------------------------
+
+
+def names():
+    return sorted(source.parent.name for source in READINGS.glob("*/reading.typ"))
+
+
+def list_all():
+    opened = {tag for tag, _ in our_panes().values()}
+    for name in names():
+        print(name + ("  (open)" if name in opened else ""))
+    if not names():
+        print("No readings yet. `reading NAME` makes one.")
+
+
+def open_one(name):
+    if not NAME.fullmatch(name):
+        raise Trouble("a name is letters, digits, dots, dashes and underscores")
+    if name.startswith("notes.md") or name == "drafts":
+        raise Trouble(f"~/readings/{name} is where notes are kept. Pick another name")
+    if not os.environ.get("TMUX"):
+        raise Trouble("run this inside tmux")
+    pane = os.environ.get("TMUX_PANE")
+    session = tmux("display-message", "-p", *(["-t", pane] if pane else []), "#{session_id}")
+    if pane in our_panes():
+        raise Trouble("this window belongs to an open reading. Run it from another one")
+    stop()
+    wait_free()
+
+    source = READINGS / name / "reading.typ"
+    if not source.exists():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text((PRACTICE if name == "practice" else TEMPLATE).read_text().replace("@NAME@", name))
+        print(f"New reading: ~/{source.relative_to(HOME)}")
+
+    ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
+    serving = new_pane(session, f"{name}-page", name, [os.environ["READING_SELF"], "_serve", name, session], ports)
+    state = ""
+    until = time.monotonic() + 90
+    while not state and time.monotonic() < until:
+        time.sleep(0.1)
+        if serving not in our_panes():
+            state = "failed the page's window closed"
+        else:
+            state = tmux("show-options", "-pqv", "-t", serving, "@reading-state")
+    word, _, note = state.partition(" ")
+    if word != "ready":
+        stop()
+        raise Trouble(note or "the page didn't start in 90 seconds")
+    if note:
+        print(note)
+    vim = new_pane(session, name, name, [shutil.which("vim"), "--cmd", "let g:typst_preview_auto = 0", "--", str(source)])
+    for swap in notes_left():
+        print(f"A window died with unsaved changes to your notes. To get them back: vim -r ~/{swap.relative_to(HOME)}")
+        print("Then save with :w, and delete that file.")
+    print(f"Vim is in window {tmux('display-message', '-p', '-t', vim, '#{window_index}')}. The page:")
+    print(f"http://localhost:{PAGE}/")
+
+
+# --- git -------------------------------------------------------------------
+
+
+def git(repo, *args, timeout=60):
+    quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    # No housekeeping: these are my working checkouts, and a click only reads them.
+    argv = ["git", "-C", str(HOME / "dev" / repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=timeout, env=quiet)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, b"", b"")
+
+
+def have(repo, commit):
+    return git(repo, "cat-file", "-e", commit + "^{commit}").returncode == 0
+
+
+def fetch(repo, commits, until):
+    """Over https whatever origin says: tmux has no ssh agent. No branch or tag moves."""
+    url = f"https://github.com/paulgsc/{repo}.git"
+    git(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", url, *commits, timeout=max(1, until - time.monotonic()))
+
+
+def fetch_missing(repo, commits):
+    """The commits that still aren't here after trying for half a minute."""
+    until = time.monotonic() + 30
+    missing = [commit for commit in commits if not have(repo, commit)]
+    if missing:
+        fetch(repo, missing, until)  # all or nothing, so then one by one
+        missing = [commit for commit in missing if not have(repo, commit)]
+        for commit in missing if len(commits) > 1 else ():
+            if time.monotonic() < until:
+                fetch(repo, [commit], until)
+        missing = [commit for commit in missing if not have(repo, commit)]
+    return [f"{repo} {commit[:10]}" for commit in missing]
+
+
+def linked_commits(source):
+    """{repo: commits} over the reading's links, as Typst itself lays them out."""
+    ran = subprocess.run(["typst", "query", str(source), "link", "--field", "dest"], capture_output=True, text=True)
+    found = collections.defaultdict(set)
+    for dest in json.loads(ran.stdout) if ran.returncode == 0 else ():
+        url = urlparse(dest) if isinstance(dest, str) else None
+        if url and url.path == "/open":
+            asked = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if asked.get("repo") in REPOS and re.fullmatch("[0-9a-f]{40}", asked.get("at", "")):
+                found[asked["repo"]].add(asked["at"])
+    return found
+
+
+# --- the opener ------------------------------------------------------------
+
+
+def show(asked, key, session, tag):
+    """(status, words) for one click."""
+    repo, at, path, line = (asked.get(k, "") for k in ("repo", "at", "file", "line"))
+    if not hmac.compare_digest(asked.get("key", "").encode(), key.encode()) or repo not in REPOS or not re.fullmatch("[0-9a-f]{40}", at):
+        return 403, "not a link from the reading that is open"
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", line) or not re.fullmatch(r"[\w.@$()+,~=\[\]/-]+", path) or ".." in path or path[0] in "/-":
+        return 403, "not a file and line"
+    if fetch_missing(repo, [at]):
+        return 404, f"couldn't get that version of {repo}"
+    # One row, "mode type id<tab>path": an ordinary file, not a folder, submodule or symlink.
+    row = git(repo, "ls-tree", "-z", at, "--", path).stdout.decode(errors="replace")
+    if not re.fullmatch(r"100\d+ blob [0-9a-f]+\t" + re.escape(path) + "\0", row):
+        return 404, "no such file at that version"
+    found = git(repo, "cat-file", "blob", f"{at}:{path}")
+    if found.returncode:
+        return 500, "couldn't read that file"
+    text = found.stdout
+    kept = KEPT / repo / at / path
+    if not kept.is_file() or kept.read_bytes() != text:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=kept.parent, delete=False) as part:
+            part.write(text)
+        os.chmod(part.name, 0o444)
+        os.replace(part.name, kept)
+    # The file is only text here: its modelines set nothing. An autocommand, because the
+    # vimrc turns the option back on after any --cmd has run.
+    # It has a swap file, so that unsaved() sees text typed there. Two windows on one file are
+    # normal here, so shortmess A: no questions about it.
+    vim = [shutil.which("vim"), "-R", "--cmd", "set shortmess+=A", "--cmd", "autocmd BufReadPre * setlocal nomodeline", "--cmd", "let g:ale_enabled = 0"]
+    vim += ["-S", str(NOTES), "--cmd", "let g:typst_preview_auto = 0", f"+{line}", "-c", "normal! zz", "--", str(kept)]
+    try:
+        new_pane(session, kept.name, tag, vim, front=True)
+    except Trouble as trouble:
+        return 500, str(trouble)
+    return 200, ""
+
+
+def opener(key, session, tag):
+    hosts = {f"localhost:{OPENER}", f"127.0.0.1:{OPENER}"}
+
+    class Opener(http.server.BaseHTTPRequestHandler):
+        timeout = 20
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            if self.headers.get("Host") not in hosts or url.path != "/open":
+                code, words = 404, "nothing here: use a link in the reading"
+            else:
+                code, words = show({k: v[0] for k, v in parse_qs(url.query).items()}, key, session, tag)
+            # A link opens in a new tab. When it worked, that tab closes itself.
+            body, kind = (words, "text/plain") if words else ("<script>close()</script>", "text/html")
+            self.send_response(code)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body.encode())
+            print(code, words or "opened", flush=True)
+
+        def log_message(self, *_):  # the default would print the link, key and all
+            pass
+
+    # Threads, because Firefox opens spare connections and says nothing on them: one at a
+    # time, a click waits seconds behind them.
+    return http.server.ThreadingHTTPServer(("127.0.0.1", OPENER), Opener)
+
+
+def page_answers():
+    try:
+        page = http.client.HTTPConnection("127.0.0.1", PAGE, timeout=2)
+        page.request("GET", "/")
+        return page.getresponse().status == 200
+    except OSError:
+        return False
+
+
+def serve(name, session):
+    pane = os.environ["TMUX_PANE"]
+    say = lambda state: tmux("set-option", "-p", "-t", pane, "@reading-state", state)
+    source = READINGS / name / "reading.typ"
+    key = secrets.token_hex(16)
+    try:
+        server = opener(key, session, name)
+    except OSError as error:
+        return say(f"failed the opener didn't start: {error.strerror}")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    argv = ["tinymist", "preview", "--no-open", "--data-plane-host", f"127.0.0.1:{PAGE}"]
+    argv += ["--control-plane-host", "127.0.0.1:0"]  # its fixed default would clash with a second preview
+    argv += ["--input", f"key={key}", "--input", f"opener=http://localhost:{OPENER}", str(source)]
+    libc = ctypes.CDLL(None)
+    die_with_me = lambda: libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    page = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", preexec_fn=die_with_me)
+    last = collections.deque(maxlen=3)
+
+    def pass_on():
+        for row in page.stdout:
+            last.append(row.strip().replace(key, "<key>"))
+            print(last[-1], flush=True)
+
+    reader = threading.Thread(target=pass_on, daemon=True)
+    reader.start()
+
+    with ThreadPoolExecutor() as pool:
+        commits = linked_commits(source)
+        lost = [each for rest in pool.map(lambda repo: fetch_missing(repo, sorted(commits[repo])), commits) for each in rest]
+    until = time.monotonic() + 20
+    while page.poll() is None and not page_answers() and time.monotonic() < until:
+        time.sleep(0.1)
+    if page.poll() is not None or not page_answers():
+        reader.join(1)
+        return say("failed the page didn't start: " + " / ".join(last))
+    say("ready" + (f" Couldn't get these versions, so their links won't open: {', '.join(lost)}" if lost else ""))
+
+    page.wait()
+    server.shutdown()
+    server.server_close()
+    print("\nThe page has stopped. `reading stop` tidies up, or press Enter to close this window.")
+    sys.stdin.readline()
+
+
+def main(args):
+    if args[:1] == ["_serve"] and len(args) == 3:
+        return serve(*args[1:])
+    if args and args[0] in ("-h", "--help"):
+        return print(USAGE)
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        raise Trouble(USAGE)
+    if not args:
+        return list_all()
+    KEPT.mkdir(parents=True, exist_ok=True)
+    with open(KEPT / ".lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Trouble("another reading command is still running") from None
+        if args == ["stop"]:
+            print("Closed." if stop() else "Nothing was open.")
+        else:
+            open_one(args[0])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Trouble as trouble:
+        sys.exit(f"reading: {trouble}")
+    except KeyboardInterrupt:
+        sys.exit(130)

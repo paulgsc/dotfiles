@@ -82,6 +82,7 @@
     # typst toolkit
     typst
     tinymist
+    reading
   ];
 
   programs.bash = {

@@ -181,6 +181,28 @@ _: {
         externalAccess = false;
         srcSubnets = ["10.0.0.0/24"];
       }
+
+      # `reading` (docs/reading.md) binds both to 127.0.0.1; the Windows
+      # browser reaches them through ssh. Listed for the record: no rule.
+      {
+        port = 3142;
+        protocol = "tcp";
+        service = "reading-opener";
+        description = "reading: opens a clicked code link in tmux's Vim";
+        externalAccess = false;
+        interfaces = ["lo"];
+        lastUsed = "2026-12-29";
+      }
+
+      {
+        port = 3143;
+        protocol = "tcp";
+        service = "reading-page";
+        description = "reading: the live Typst page (tinymist)";
+        externalAccess = false;
+        interfaces = ["lo"];
+        lastUsed = "2026-12-29";
+      }
     ];
 
     portRanges = [];

@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Runs `reading` in a throwaway home, with its own tmux server, ports and repositories:
+#   nix build .#reading && bash pkgs/reading/test.sh result/bin/reading
+# Needs curl, git and tmux. Nothing outside the temporary directory is touched.
+set -euo pipefail
+
+reading=$(readlink -f "$1")
+T=$(mktemp -d "${TMPDIR:-/tmp}/reading-test.XXXXXX")
+export HOME=$T/home TMUX_TMPDIR=$T TERM=xterm-256color
+export READING_PAGE_PORT=${READING_PAGE_PORT:-3173} READING_OPENER_PORT=${READING_OPENER_PORT:-3172}
+unset TMUX TMUX_PANE
+page=http://localhost:$READING_PAGE_PORT opener=http://localhost:$READING_OPENER_PORT
+mkdir -p "$HOME/dev" "$T/far"
+trap 'tmux kill-server 2>/dev/null || true; sleep 0.5; rm -rf "$T"' EXIT
+
+ok() { echo "ok    $1"; }
+fail() { echo "FAIL  $1"; [ ! -f "$T/said" ] || sed 's/^/      | /' "$T/said"; exit 1; }
+same() { [ "$2" = "$3" ] && ok "$1" || fail "$1: expected [$2], got [$3]"; }
+hasnt() { grep -qF -- "$2" <<<"$3" && fail "$1: [$2] in [$3]" || ok "$1"; }
+has() { grep -qF -- "$2" <<<"$3" && ok "$1" || fail "$1: no [$2] in [$3]"; }
+
+# Two repositories "on GitHub", and checkouts that are one commit behind.
+export GIT_CONFIG_GLOBAL=$T/gitconfig
+git config --global user.name t; git config --global user.email t@t; git config --global init.defaultBranch main
+git config --global uploadpack.allowAnySHA1InWant true
+git config --global "url.file://$T/far/.insteadOf" https://github.com/paulgsc/
+for repo in some-ui server; do
+  git init -q "$T/far/$repo.git"
+  (cd "$T/far/$repo.git" && mkdir src && seq 1 60 >src/a.ts && git add . && git commit -qm one)
+  git clone -q "$T/far/$repo.git" "$HOME/dev/$repo"
+  (cd "$T/far/$repo.git" && echo "// vim: set tw=7 :" >>src/a.ts && ln -s a.ts src/link.ts && echo id >'src/[id]+.ts' && git add . && git commit -qm two)
+done
+at=$(git -C "$T/far/some-ui.git" rev-parse HEAD)
+main=$(git -C "$HOME/dev/some-ui" rev-parse HEAD)
+
+# The person's own session, with a window of theirs that must survive everything.
+tmux -f /dev/null new-session -d -s mine -x 120 -y 40 -n shell "bash --norc"
+tmux new-window -d -t mine: -n theirs "sleep 1000"
+shell=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="shell"{print $1}')
+say() { # run `reading ...` in the person's pane, wait for it, keep what it printed
+  rm -f "$T/done"
+  tmux send-keys -t "$shell" "$reading $* >$T/said 2>&1; echo \$? >$T/done" Enter
+  for _ in $(seq 1 600); do [ -s "$T/done" ] && return 0; sleep 0.1; done
+  fail "reading $* didn't finish in a minute"
+}
+windows() { tmux list-windows -t mine: -F '#{window_name}' | sort | paste -sd' '; }
+made() { (cd "$HOME/readings" && ls -d -- */ | tr -d / | grep -v '^drafts$' | paste -sd' '); }
+wait_window() { for _ in $(seq 1 50); do windows | grep -qw -- "$1" && return 0; sleep 0.1; done; fail "window $1 never came: $(windows)"; }
+key() { tr '\0' '\n' <"/proc/$(pgrep -f "data-plane-host 127.0.0.1:$READING_PAGE_PORT" | head -1)/cmdline" | sed -n 's/^key=//p'; }
+until_ok() { for _ in $(seq 1 100); do "$@" 2>/dev/null && return 0; sleep 0.1; done; tmux capture-pane -p -t "$vim" | sed '/^~\? *$/d' | tail -8; fail "waited 10 seconds for: $*, on the screen above"; }
+shows() { grep -q -- "$1" <<<"$(tmux capture-pane -p -t "$vim")"; } # what the Vim under test has on screen
+ready() { shows NORMAL || { ! shows "Press ENTER" || tmux send-keys -t "$vim" Enter; false; }; } # a new home's first Vim says it made the theme's files
+click() { curl -s -m 20 -o "$T/body" -w '%{http_code}' "$opener/open?key=$1&repo=$2&at=$3&file=$4&line=$5"; }
+
+say; has "with none, says how to make one" "No readings yet" "$(cat "$T/said")"
+
+say first; same "a new reading opens" 0 "$(cat "$T/done")"
+same "it says where the page is, on a line of its own" "$page/" "$(tail -1 "$T/said")"
+same "its two windows are beside theirs" "first first-page shell theirs" "$(windows)"
+same "the person stays in the pane with the link" shell "$(tmux display-message -p -t mine: '#W')"
+same "the page answers" 200 "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$page/")"
+listening=$(cat /proc/net/tcp | awk '$4=="0A"{print $2}')
+for port in $READING_PAGE_PORT $READING_OPENER_PORT; do
+  same "port $port listens on 127.0.0.1 alone" "0100007F:$(printf %04X "$port")" "$(grep ":$(printf %04X "$port")\$" <<<"$listening")"
+done
+# A new home's first Vim writes the theme's files, and one closed halfway spoils the next.
+vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="first"{print $1}'); until_ok ready
+one=$(key); same "the key is 32 hex digits" 1 "$(grep -cE '^[0-9a-f]{32}$' <<<"$one")"
+! grep -rqF -- "$one" "$HOME" "$T/said" && ok "the key is in no file and not on screen" || fail "the key was written down"
+! tmux capture-pane -p -S - -t mine:first-page | grep -qF -- "$one" && ok "nor in the page's window" || fail "the key is in the page's window"
+say; has "the list marks it open" "first  (open)" "$(cat "$T/said")"
+
+# Existing content is kept, and its versions are fetched before anyone clicks.
+source=$HOME/readings/first/reading.typ
+cat >>"$source" <<TYP
+#code("some-ui", "$at", "src/a.ts", 42)
+TYP
+sum=$(sha256sum <"$source")
+! git -C "$HOME/dev/some-ui" cat-file -e "$at" 2>/dev/null && ok "that version isn't here yet" || fail "test setup"
+say first; same "a second run works" 0 "$(cat "$T/done")"
+same "and leaves no old windows" "first first-page shell theirs" "$(windows)"
+same "the reading is untouched" "$sum" "$(sha256sum <"$source")"
+git -C "$HOME/dev/some-ui" cat-file -e "$at" && ok "the linked version was fetched at the start" || fail "not fetched"
+same "no branch moved" "$main" "$(git -C "$HOME/dev/some-ui" rev-parse HEAD origin/main | uniq)"
+two=$(key); [ "$one" != "$two" ] && ok "with a fresh key" || fail "same key twice"
+
+exec 9<>"/dev/tcp/127.0.0.1/$READING_OPENER_PORT" # an idle connection, as Firefox opens
+same "a click works beside an idle connection" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+exec 9>&-
+has "and its tab closes itself" "close()" "$(cat "$T/body")"
+wait_window a.ts
+vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="a.ts"{print $1}')
+until_ok ready
+tmux send-keys -t "$vim" ":call writefile([line('.').' '.&readonly.' '.&modeline.' '.&textwidth], '$T/vim')" Enter
+until_ok test -s "$T/vim"
+same "line, read-only, modelines off, and the file's modeline ignored" "42 1 0 0" "$(cat "$T/vim")"
+
+same "the old key is refused" 403 "$(click "$one" some-ui "$at" src/a.ts 42)"
+same "another repository is refused" 403 "$(click "$two" dotfiles "$at" src/a.ts 42)"
+same "a short commit is refused" 403 "$(click "$two" some-ui "${at:0:12}" src/a.ts 42)"
+same "a branch name is refused" 403 "$(click "$two" some-ui main src/a.ts 42)"
+same "climbing out is refused" 403 "$(click "$two" some-ui "$at" ../a.ts 42)"
+same "an absolute path is refused" 403 "$(click "$two" some-ui "$at" /etc/passwd 1)"
+same "an option as a path is refused" 403 "$(click "$two" some-ui "$at" -c 1)"
+same "a command as a line is refused" 403 "$(click "$two" some-ui "$at" src/a.ts '1|q')"
+same "a folder is not a file" 404 "$(click "$two" some-ui "$at" src 1)"
+same "a symlink isn't followed or shown" 404 "$(click "$two" some-ui "$at" src/link.ts 1)"
+same "a name with brackets and a plus opens" 200 "$(click "$two" some-ui "$at" 'src/%5Bid%5D%2B.ts' 1)"
+same "an unknown version is a plain 404" 404 "$(click "$two" some-ui "$(printf '0%.0s' {1..40})" src/a.ts 1)"
+same "another host name gets nothing" 404 "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$opener/open?key=$two&repo=some-ui&at=$at&file=src/a.ts&line=1")"
+
+# Notes: \n on a line, :x keeps it, and gF on its path goes back.
+notes=$HOME/readings/notes.md
+tmux send-keys -t "$vim" '\' n; until_ok shows INSERT
+tmux send-keys -t "$vim" "practice one" Escape ":x" Enter; until_ok test -s "$notes"; sleep 0.3
+same "the note names the code and quotes it" "## some-ui/$at/src/a.ts:42|> 42||practice one" "$(sed '/^$/{$d}' "$notes" | paste -sd'|')"
+rm "$T/vim"; tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
+tmux send-keys -t "$vim" "ggwww" "gF"; sleep 0.5
+tmux send-keys -t "$vim" ":call writefile([expand('%:t').' '.line('.')], '$T/vim')" Enter
+until_ok test -s "$T/vim"
+same "gF on the note's path goes back to the line" "a.ts 42" "$(cat "$T/vim")"
+tmux send-keys -t "$vim" ":only" Enter; sleep 0.3
+
+# Text typed into another file in a code window counts as unsaved too.
+tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
+tmux send-keys -t "$vim" "Gothought of later"; until_ok shows "thought of later"; sleep 0.5
+say stop; same "stop refuses while the notes have unsaved text" 1 "$(cat "$T/done")"
+has "and names them" "notes.md" "$(cat "$T/said")"
+tmux send-keys -t "$vim" Escape ":q!" Enter; sleep 0.5
+tmux send-keys -t "$vim" '\' n; until_ok shows INSERT
+tmux send-keys -t "$vim" "cut off"; until_ok grep -rq "cut off" "$HOME/readings/drafts" # and the next reading closes this window
+
+# Another reading takes over; code windows of the old one go with it.
+say second-one; same "another reading replaces it" "second-one second-one-page shell theirs" "$(windows)"
+
+same "a click there works too" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
+until_ok grep -q "cut off" "$notes"
+same "the note cut off by the switch was kept" 1 "$(grep -c '^cut off$' "$notes")"
+
+# Unsaved work stops everything, until it is saved.
+sleep 1
+vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="second-one"{print $1}')
+until_ok ready
+tmux send-keys -t "$vim" "Gohalf a thought"; until_ok shows "half a thought"; sleep 0.5
+say stop; same "stop refuses while Vim has unsaved text" 1 "$(cat "$T/done")"
+has "and names the file" "second-one/reading.typ" "$(cat "$T/said")"
+say first; same "so does opening another" "a.ts second-one second-one-page shell theirs" "$(windows)"
+tmux send-keys -t "$vim" Escape ":w" Enter; sleep 0.7
+say stop; same "saved, stop closes its own windows and no others" "shell theirs" "$(windows)"
+has "the text was kept" "half a thought" "$(cat "$HOME/readings/second-one/reading.typ")"
+! pgrep -f "data-plane-host 127.0.0.1:$READING_PAGE_PORT" >/dev/null && ok "no page is left running" || fail "tinymist survived"
+say stop; same "stop with nothing open is fine" "0 Nothing was open." "$(cat "$T/done" "$T/said" | paste -sd' ')"
+
+# A code window that dies with unsaved notes: the next reading says how to get them back.
+say first; hasnt "nothing is said about notes while none are lost" "vim -r" "$(cat "$T/said")"
+same "a click for the notes" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
+vim=$(tmux list-panes -a -F '#{pane_id} #{window_name}' | awk '$2=="a.ts"{print $1}'); until_ok ready
+tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
+tmux send-keys -t "$vim" "Gonearly lost" Escape; until_ok shows "nearly lost"; sleep 0.5
+tmux kill-pane -t "$vim"; sleep 1
+say first; has "notes a dead window left are said" "vim -r ~/readings/.notes.md.swp" "$(cat "$T/said")"
+same "the page is still on the last line" "$page/" "$(tail -1 "$T/said")"
+"$(tr ':' '\n' <"$reading" | grep -oE '/nix/store/[^ "]+-vim/bin' | head -1)/vim" -es -r "$HOME/readings/.notes.md.swp" -c "w! $T/back" -c 'qa!' </dev/null >/dev/null 2>&1 || true
+has "and that command gets them back" "nearly lost" "$(cat "$T/back")"
+say stop
+
+say practice; same "the practice page opens" "0 $page/" "$(cat "$T/done") $(tail -1 "$T/said")"
+same "with its two links to code" 2 "$(typst query "$HOME/readings/practice/reading.typ" link --field dest 2>/dev/null | grep -o 'at=' | wc -l)"
+say stop; same "and closes" "shell theirs" "$(windows)"
+for name in ../x notes.md drafts a/b '-x' "'a b'" "'#{pid}'"; do say "$name"; same "$name is not a name" 1 "$(cat "$T/done")"; done
+same "refused names make nothing" "first practice second-one" "$(made)"
+tmux new-window -d -t mine: -n squatter "exec python3 -m http.server --bind 127.0.0.1 $READING_PAGE_PORT 2>/dev/null || exec nc -l 127.0.0.1 $READING_PAGE_PORT"; sleep 1.5
+if ! (exec 8<>"/dev/tcp/127.0.0.1/$READING_PAGE_PORT") 2>/dev/null; then echo "skip  no python3 or nc to hold the port"; else
+  say third; same "a port someone else holds is said, not fought over" 1 "$(cat "$T/done")"
+  has "by number" "port $READING_PAGE_PORT is used" "$(cat "$T/said")"
+  same "and nothing was made or closed" "shell squatter theirs|first practice second-one" "$(windows)|$(made)"
+fi
+echo "all good"
