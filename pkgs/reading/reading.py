@@ -7,10 +7,12 @@
 #
 # Every tmux pane it opens carries the pane option @reading, and only those are ever
 # closed. One of them runs `reading _serve`: the live page (tinymist) and the opener,
-# which turns a click on a code link into a read-only Vim at that line.
-import collections, ctypes, fcntl, hmac, http.client, http.server, itertools, json, os, pathlib, re, secrets
+# which turns a click on a code link into a read-only Vim at that line, and a click on an
+# exercise into its scratchpad.
+import collections, ctypes, dataclasses, errno, fcntl, hmac, http.client, http.server, itertools, json, os, pathlib, re, secrets
 import shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
+from typing import assert_never
 from urllib.parse import parse_qs, urlparse
 
 HOME = pathlib.Path.home()
@@ -19,8 +21,31 @@ KEPT = HOME / ".cache" / "readings"
 TEMPLATE = pathlib.Path(__file__).with_name("template.typ")
 # `reading practice` starts from this instead: seven steps to learn the note keys.
 PRACTICE = pathlib.Path(__file__).with_name("practice.typ")
+# A reading named for a week is Rust Rounds': this, drawn from the week.json beside it, which is
+# the week as home gives it to the desk.
+WEEK = pathlib.Path(__file__).with_name("week.typ")
 # \n on a line of code writes a note in ~/readings/notes.md.
 NOTES = pathlib.Path(__file__).with_name("note.vim")
+# An exercise's folder, kept: the one Rust Rounds' own commands use on this machine
+# (some-ui, packages/ui/rust-rounds/src/lib/box-commands), so both open the same work.
+DESK = pathlib.Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "rr" / "desk"
+# Where those commands kept it before: a cache, which may be cleared.
+DESK_BEFORE = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "rr" / "desk"
+# The scratchpad (docs/rust-scratchpad.md), on a folder it keeps. The variable is for tests.
+SCRATCH = [os.environ["READING_SCRATCH"]] if "READING_SCRATCH" in os.environ else ["nix", "develop", "github:paulgsc/scratch#scratchpad", "-c", "scratch"]
+# Runs it, and keeps what went wrong on screen. Nix may still hold a scratch from before `keep`.
+HELD_OPEN = """
+folder=$1; shift
+"$@" keep "$folder" && exit
+if help=$("$@" --help 2>/dev/null) && ! printf %s "$help" | grep -q "scratch keep"; then
+  echo "This machine still has an older scratchpad, which can't keep an exercise. To take the new one:"
+  echo "  nix develop --refresh github:paulgsc/scratch#scratchpad -c true"
+else
+  echo "The scratchpad didn't open."
+fi
+echo "Enter closes this window. Then click the exercise again."
+read -r _
+"""
 # The only repositories a link may open, each checked out at ~/dev/<name>.
 REPOS = ("some-ui", "server")
 # Fixed, because the ssh config forwards them. The variables are for tests.
@@ -160,6 +185,19 @@ def list_all():
         print("No readings yet. `reading NAME` makes one.")
 
 
+def draw_week(source):
+    """The week's page as this version draws it. One that was changed by hand is kept beside it."""
+    if source.read_bytes() != WEEK.read_bytes():
+        kept = next(each for n in itertools.count(1) if not (each := source.with_name(f"reading-before-{n}.typ")).exists())
+        source.rename(kept)
+        source.write_bytes(WEEK.read_bytes())
+        print(f"Drawn afresh. The page as it was: ~/{kept.relative_to(HOME)}")
+    ran = subprocess.run(["typst", "query", str(source), "<exercise>"], capture_output=True, text=True)
+    if ran.returncode:
+        why = re.search(r"^error: (?:assertion failed: |panicked with: )?(.*)", ran.stderr, re.M)
+        raise Trouble(f"this week can't be drawn: {why[1] if why else 'Typst said nothing'}")
+
+
 def open_one(name):
     if not NAME.fullmatch(name):
         raise Trouble("a name is letters, digits, dots, dashes and underscores")
@@ -175,12 +213,22 @@ def open_one(name):
     wait_free()
 
     source = READINGS / name / "reading.typ"
+    week_name = re.fullmatch("[0-9]{4}-w[0-9]{2}", name)
+    week = week_name and (source.parent / "week.json").exists()
     if not source.exists():
+        if week_name and not week:
+            raise Trouble(f"the week {name} isn't on this machine")
         source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_text((PRACTICE if name == "practice" else TEMPLATE).read_text().replace("@NAME@", name))
+        page = PRACTICE if name == "practice" else TEMPLATE
+        source.write_text((WEEK if week else page).read_text().replace("@NAME@", name))
         print(f"New reading: ~/{source.relative_to(HOME)}")
 
+    if week:
+        draw_week(source)
+
     ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
+    if "READING_SCRATCH" in os.environ:
+        ports += (f"READING_SCRATCH={os.environ['READING_SCRATCH']}",)
     serving = new_pane(session, f"{name}-page", name, [os.environ["READING_SELF"], "_serve", name, session], ports)
     state = ""
     until = time.monotonic() + 90
@@ -254,6 +302,46 @@ def linked_commits(source):
     return found
 
 
+# --- what a click opens ----------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Code:
+    """A file at a version of a repository, read at a line."""
+
+    repo: str
+    at: str
+    file: str
+    line: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Exercise:
+    """An exercise of the reading that is open, by its ticket and its number there."""
+
+    ticket: str
+    n: str
+
+
+def asked_for(query, key):
+    """What a click's address names, or None. It names a thing in the page and never carries one."""
+    try:
+        fields = {name: value for name, (value,) in parse_qs(query, keep_blank_values=True).items()}
+    except ValueError:  # a name given twice
+        return None
+    if not hmac.compare_digest(fields.pop("key", "").encode(), key.encode()):
+        return None
+    if fields.keys() == {"repo", "at", "file", "line"}:
+        repo, at, path, line = (fields[name] for name in ("repo", "at", "file", "line"))
+        plain = re.fullmatch(r"[\w.@$()+,~=\[\]/-]+", path) and ".." not in path and path[0] not in "/-"
+        if repo in REPOS and re.fullmatch("[0-9a-f]{40}", at) and re.fullmatch("[1-9][0-9]{0,5}", line) and plain:
+            return Code(repo, at, path, line)
+    if fields.keys() == {"ticket", "n"}:
+        if re.fullmatch("[A-Z][A-Z0-9]{0,5}-[0-9]{1,6}", fields["ticket"]) and re.fullmatch("[1-9][0-9]?", fields["n"]):
+            return Exercise(fields["ticket"], fields["n"])
+    return None
+
+
 # --- the opener ------------------------------------------------------------
 
 clicking = threading.Lock()  # one click at a time picks the window, so two can't both open one
@@ -290,14 +378,117 @@ def show_vim(click, session, title, tag, argv):
         return True
 
 
-def show(asked, key, session, tag):
+def show(asked, session, tag):
     """(status, words) for one click."""
-    click, came = next(clicks), time.monotonic()
-    repo, at, path, line = (asked.get(k, "") for k in ("repo", "at", "file", "line"))
-    if not hmac.compare_digest(asked.get("key", "").encode(), key.encode()) or repo not in REPOS or not re.fullmatch("[0-9a-f]{40}", at):
-        return 403, "not a link from the reading that is open"
-    if not re.fullmatch(r"[1-9][0-9]{0,5}", line) or not re.fullmatch(r"[\w.@$()+,~=\[\]/-]+", path) or ".." in path or path[0] in "/-":
-        return 403, "not a file and line"
+    click = next(clicks)
+    try:
+        match asked:
+            case None:
+                return 403, "not a link from the reading that is open"
+            case Code():
+                return show_code(click, asked, session, tag)
+            case Exercise():
+                return show_exercise(click, asked, session, tag)
+            case _:
+                assert_never(asked)
+    except Trouble as trouble:
+        return 500, str(trouble)
+
+
+def starter(name, exercise):
+    """The program the open page gives this exercise, as Typst reads the page. None if it has none."""
+    source = READINGS / name / "reading.typ"
+    try:
+        ran = subprocess.run(["typst", "query", str(source), "<exercise>", "--field", "value"], capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        raise Trouble("reading the page took too long") from None
+    if ran.returncode:
+        raise Trouble("the page has a mistake in it, so its exercises can't be read. Fix it, then click again")
+    for each in json.loads(ran.stdout):
+        if (each["ticket"], str(each["n"])) == (exercise.ticket, exercise.n):
+            return each["program"].rstrip("\n") + "\n"
+    return None
+
+
+def desk_folder(name):
+    """The exercise's kept folder, with what an older command left in the cache brought here first.
+
+    The phone's command keeps the same rules (some-ui, box-commands, `deskFolder`).
+    """
+    folder, before = DESK / name, DESK_BEFORE / name
+    if before.is_dir() and not (folder.exists() and before.samefile(folder)):
+        # A link, or a swap file: a Vim has it open, or died there with text that is found by its place.
+        if before.is_symlink() or any(before.glob(".*.sw?")):
+            if not folder.is_dir():
+                return before
+        else:
+            # Never into a folder that is there: then it goes beside, and both are kept.
+            to = next((each for each in (folder, DESK / f"{name}-from-cache") if not os.path.lexists(each)), None)
+            if to:
+                DESK.mkdir(parents=True, exist_ok=True)
+                try:
+                    before.rename(to)  # an open editor follows it
+                except OSError as error:
+                    if error.errno != errno.EXDEV:
+                        raise
+                    # Another disk: copied, put in place in one step, and only then removed.
+                    with tempfile.TemporaryDirectory(prefix=".moving.", dir=DESK) as part:
+                        shutil.copytree(before, pathlib.Path(part) / "desk", symlinks=True)
+                        (pathlib.Path(part) / "desk").rename(to)
+                    shutil.rmtree(before)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def show_exercise(click, exercise, session, tag):
+    """Its scratchpad, in a window of its own: the one it has, or a new one on its kept folder."""
+    global newest
+    came = time.monotonic()
+    which = f"{exercise.ticket}-{exercise.n}"
+    # One that is open is shown whatever the page says now: it may have a mistake half typed.
+    program = None
+    if which not in tmux("list-panes", "-a", "-F", "#{@reading-exercise}").splitlines():
+        program = starter(tag, exercise)
+        if program is None:
+            return 404, "this page has no such exercise"
+    with clicking:
+        if click < newest:  # a later click is already shown
+            return (409, "you clicked something else while this was opening. Click it again") if time.monotonic() - came > 2 else (200, "")
+        rows = [row.split(" ") for row in tmux("list-panes", "-a", "-F", "#{pane_id} #{window_id} #{session_id} #{?@reading-exercise,#{@reading-exercise},-}").splitlines()]
+        # Ours first: a window can be in several sessions, or have been moved out of this one.
+        open_in = sorted((where != session, where, window, pane) for pane, window, where, held in rows if held == which)
+        if open_in:
+            elsewhere, where, window, pane = open_in[0]
+            tmux("select-window", "-t", f"{where}:{window}")
+            tmux("select-pane", "-t", pane)
+            if elsewhere:
+                newest = click
+                return 409, "that exercise is open in another tmux session, so it wasn't opened twice"
+        elif program is None:  # it closed just now
+            return 409, "that exercise was closing. Click it again"
+        else:
+            try:
+                folder = desk_folder(f"{tag}-{which}")
+                with tempfile.NamedTemporaryFile("w", dir=folder, prefix=".main.") as part:
+                    part.write(program)
+                    part.flush()
+                    os.chmod(part.name, 0o644)
+                    try:
+                        os.link(part.name, folder / "main.rs")  # whole, and never over one already there
+                    except FileExistsError:
+                        pass
+            except (OSError, shutil.Error) as error:
+                raise Trouble(f"couldn't make the exercise's folder: {error}") from None
+            pane = new_pane(session, which, tag, ["/bin/sh", "-c", HELD_OPEN, "sh", str(folder), *SCRATCH], front=True)
+            tmux("set-option", "-p", "-t", pane, "@reading-exercise", which)
+        newest = click
+    return 200, ""
+
+
+def show_code(click, code, session, tag):
+    """Its file, read-only, in the one code window."""
+    came = time.monotonic()
+    repo, at, path, line = code.repo, code.at, code.file, code.line
     if fetch_missing(repo, [at]):
         return 404, f"couldn't get that version of {repo}"
     # One row, "mode type id<tab>path": an ordinary file, not a folder, submodule or symlink.
@@ -321,12 +512,9 @@ def show(asked, key, session, tag):
     # normal here, so shortmess A: no questions about it.
     vim = [shutil.which("vim"), "-R", "--cmd", "set shortmess+=A", "--cmd", "autocmd BufReadPre * setlocal nomodeline", "--cmd", "let g:ale_enabled = 0"]
     vim += ["-S", str(NOTES), "--cmd", "let g:typst_preview_auto = 0", f"+{line}", "-c", "normal! zz", "--", str(kept)]
-    try:
-        # Clicks at almost the same moment: the last one is what was wanted, and nothing is said.
-        if not show_vim(click, session, kept.name, tag, vim) and time.monotonic() - came > 2:
-            return 409, "you clicked something else while this was being fetched. It's here now: click it again"
-    except Trouble as trouble:
-        return 500, str(trouble)
+    # Clicks at almost the same moment: the last one is what was wanted, and nothing is said.
+    if not show_vim(click, session, kept.name, tag, vim) and time.monotonic() - came > 2:
+        return 409, "you clicked something else while this was being fetched. It's here now: click it again"
     return 200, ""
 
 
@@ -341,7 +529,7 @@ def opener(key, session, tag):
             if self.headers.get("Host") not in hosts or url.path != "/open":
                 code, words = 404, "nothing here: use a link in the reading"
             else:
-                code, words = show({k: v[0] for k, v in parse_qs(url.query).items()}, key, session, tag)
+                code, words = show(asked_for(url.query, key), session, tag)
             # A link opens in a new tab. When it worked, that tab closes itself.
             body, kind = (words, "text/plain") if words else ("<script>close()</script>", "text/html")
             self.send_response(code)

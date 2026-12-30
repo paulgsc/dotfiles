@@ -12,6 +12,9 @@ binding runs:
 nix develop github:paulgsc/scratch#scratchpad -c scratch
 ```
 
+An exercise in a [reading](reading.md) opens in the same scratchpad with `scratch keep DIR`,
+which keeps its folder.
+
 rustc, clippy, rustfmt and rust-analyzer exist only inside that dev shell.
 None of them is in `environment.systemPackages` or `home.packages`, and none
 should be. The first run fetches the toolchain. Later runs reuse it until a

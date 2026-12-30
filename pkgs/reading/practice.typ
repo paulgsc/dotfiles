@@ -7,12 +7,7 @@
 #show heading.where(level: 2): set text(size: 14.5pt)
 #show heading: set block(above: 1.9em, below: 0.9em)
 
-#let key = sys.inputs.at("key", default: "")
-#let opener = sys.inputs.at("opener", default: "http://localhost:3142")
-#let code(file, line) = link(
-  opener + "/open?key=" + key + "&repo=some-ui&at=82146bb87dd280693a75e2e479dfdfc8552694ef&file=" + file + "&line=" + str(line),
-  box(text(fill: rgb("#0b57d0"), size: 0.92em, raw(file.split("/").last() + ":" + str(line)))),
-)
+#let code = code.with("some-ui", "82146bb87dd280693a75e2e479dfdfc8552694ef")
 #let L = "apps/www/src/lib/home-link/"
 #let try(n, do, see) = block(
   width: 100%, inset: 11pt, radius: 4pt, fill: rgb("#eef3ee"), breakable: false,

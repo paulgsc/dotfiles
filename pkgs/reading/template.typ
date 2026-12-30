@@ -1,12 +1,3 @@
-// `reading` passes a fresh key and the opener's address each time it starts. Keep them out of this file.
-#let key = sys.inputs.at("key", default: "")
-#let opener = sys.inputs.at("opener", default: "http://localhost:3142")
-
-// A link that opens a file in Vim at one line: repository, full 40-character commit, file, line.
-#let code(repo, at, file, line) = link(
-  opener + "/open?key=" + key + "&repo=" + repo + "&at=" + at + "&file=" + file.replace("+", "%2B").replace("[", "%5B").replace("]", "%5D") + "&line=" + str(line),
-  box(text(fill: rgb("#0b57d0"), size: 0.92em, raw(file.split("/").last() + ":" + str(line)))),
-)
 // Name a version once, then link into it: #app("apps/www/src/lib/home-link/pace.ts", 45)
 #let app = code.with("some-ui", "82146bb87dd280693a75e2e479dfdfc8552694ef")
 
