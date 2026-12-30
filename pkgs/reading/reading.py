@@ -191,28 +191,37 @@ def list_all():
 
 
 def from_home(name):
-    """The week's name and whether a newer file came: its file is brought from home where that can be done. A week that is here opens without."""
+    """The week's name, its file brought from home where that can be done. A week that is here opens without."""
     try:
         if name == "week":
             here = [each for each in names() if desk.WEEK.fullmatch(each)]
             try:
-                name = desk.newest_week()
+                newest = desk.newest_week()
+                if not newest:
+                    raise desk.Problem("home has no week yet")
+                name = newest
             except desk.Problem:
                 if not here:
                     raise
                 name = here[-1]
-            if not name:
-                raise Trouble("home has no week yet")
-        newer = desk.fetch_week(name, READINGS / name)
-    except (desk.Problem, OSError, ValueError) as problem:  # home's answer, this disk, or an odd tag here
-        newer = False
+        desk.fetch_week(name, READINGS / name, try_drawing)
+    except (Trouble, desk.Problem, OSError, ValueError) as problem:  # home's answer, this disk, or an odd tag here
         here = [READINGS / name / file for file in ("reading.typ", "week.json")]
         if name == "week":
             raise Trouble(f"there is no week on this machine, and {problem}") from None
         if not any(each.exists() for each in here):
             raise Trouble(f"the week {name} isn't on this machine, and {problem}") from None
         print(f"Opened as it is here: {problem}")
-    return name, newer
+    return name
+
+
+def try_drawing(week):
+    """Raises Trouble for a week's file this version can't draw, before it takes the place of one it can."""
+    with tempfile.TemporaryDirectory(prefix="reading-") as folder:
+        page = pathlib.Path(folder) / "reading.typ"
+        page.write_bytes(WEEK.read_bytes())
+        (page.parent / "week.json").write_bytes(week)
+        draw(page)
 
 
 def draw_week(source):
@@ -222,6 +231,10 @@ def draw_week(source):
         source.rename(kept)
         source.write_bytes(WEEK.read_bytes())
         print(f"Drawn afresh. The page as it was: ~/{kept.relative_to(HOME)}")
+    draw(source)
+
+
+def draw(source):
     ran = subprocess.run(["typst", "query", str(source), "<exercise>"], capture_output=True, text=True)
     if ran.returncode:
         why = re.search(r"^error: (?:assertion failed: |panicked with: )?(.*)", ran.stderr, re.M)
@@ -239,9 +252,8 @@ def open_one(name):
     session = tmux("display-message", "-p", *(["-t", pane] if pane else []), "#{session_id}")
     if pane in our_panes():
         raise Trouble("this window belongs to an open reading. Run it from another one")
-    newer = False
     if name == "week" or desk.WEEK.fullmatch(name):
-        name, newer = from_home(name)
+        name = from_home(name)
     stop()
     wait_free()
 
@@ -257,13 +269,7 @@ def open_one(name):
         print(f"New reading: ~/{source.relative_to(HOME)}")
 
     if week:
-        try:
-            draw_week(source)
-        except Trouble as trouble:
-            if not newer or not desk.put_back(source.parent):
-                raise
-            draw_week(source)
-            print(f"Opened as it was here before. Of home's newer one: {trouble}")
+        draw_week(source)
 
     ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
     if "READING_SCRATCH" in os.environ:

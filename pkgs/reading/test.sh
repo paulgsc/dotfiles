@@ -456,7 +456,7 @@ say 2026-w47; same "a week in a newer format leaves the one here" "0 $good" "$(c
 has "and says why" "in a format this version of \`reading\` doesn't know" "$(cat "$T/said")"
 sed '0,/"id": "TB-101"/s//"best": "A", &/' "$here/week-sample.json" >"$T/home-is/week"
 say 2026-w47; same "so does one that can't be drawn" "0 $good" "$(cat "$T/done") $(sha256sum <"$HOME/readings/2026-w47/week.json")"
-has "and that is said" "Opened as it was here before. Of home's newer one: this week can't be drawn" "$(cat "$T/said")"
+has "and that is said" "Opened as it is here: this week can't be drawn" "$(cat "$T/said")"
 printf 'the-desks\ntoken' >"$token.odd"; cp "$token" "$T/token"; mv "$token.odd" "$token"
 say 2026-w47; has "a damaged pairing is said" "pairing is damaged" "$(cat "$T/said")"; hasnt "without the token" "the-desks" "$(cat "$T/said")"; cp "$T/token" "$token"
 mkdir -p "$HOME/readings/week"; echo "= Mine" >"$HOME/readings/week/reading.typ"

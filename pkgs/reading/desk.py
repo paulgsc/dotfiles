@@ -18,6 +18,7 @@ LAST_PROBLEM = STATE / "last-problem"
 LOGS = pathlib.Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "rr" / "log"
 API = os.environ.get("READING_HOME_API", "http://127.0.0.1:3000/api/v1")  # the variable is for tests
 WEEK = re.compile("[0-9]{4}-w[0-9]{2}")
+TIME = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}T")
 EXERCISE = re.compile(r"([0-9]{4}-w[0-9]{2})-([A-Z][A-Z0-9]{0,5}-[0-9]{1,6})-([1-9][0-9]?)")
 # A pause longer than this ends a stretch, and isn't counted.
 QUIET = 600
@@ -27,7 +28,6 @@ SETTLED = 60
 # What a line cut short, as a crash does, is ended with, so that it is never read as a whole one.
 CUT = " cut short\n"
 SCHEMA = "some-ui.rust-desk-week/1"
-BEFORE = ".week.before.json"
 
 
 class Problem(Exception):
@@ -139,16 +139,13 @@ def newest_week():
     return next((week for week in weeks if isinstance(week, str) and WEEK.fullmatch(week)), None)
 
 
-def fetch_week(week, folder):
-    """Brings the week's file here if home's is newer, and says whether it was.
-
-    The one it replaces is kept beside it until the new one is known to draw (`put_back`).
-    """
+def fetch_week(week, folder, draws):
+    """Brings the week's file here if home's is newer, once `draws` has raised nothing over it."""
     held, tag = folder / "week.json", folder / ".week.etag"
     headers = {"If-None-Match": tag.read_text()} if held.exists() and tag.exists() else {}
     status, answered, got = ask("GET", f"/rust-desk/weeks/{week}", headers=headers)
     if status == 304:
-        return False
+        return
     if status == 404:
         raise Problem(f"home has no week {week}")
     if status != 200:
@@ -158,22 +155,11 @@ def fetch_week(week, folder):
         raise Problem(f"home's {week} is in a format this version of `reading` doesn't know")
     if answer.get("id") != week:
         raise Problem("home's answer couldn't be read")
+    draws(got)
     tag.unlink(missing_ok=True)  # so that a file and another file's tag never stand together
-    if held.exists():
-        write(folder / BEFORE, held.read_bytes(), 0o644)
     write(held, got, 0o644)
     if answered["ETag"]:
         write(tag, answered["ETag"].encode(), 0o644)
-    return True
-
-
-def put_back(folder):
-    """The week as it was before the last fetch, and whether there was one."""
-    if not (folder / BEFORE).exists():
-        return False
-    (folder / ".week.etag").unlink(missing_ok=True)
-    os.replace(folder / BEFORE, folder / "week.json")
-    return True
 
 
 # --- what was worked -------------------------------------------------------
@@ -244,8 +230,8 @@ def stretches(lines):
                 if ours and status == "0" and name == "main.rs" and sha not in given and up - ours.last <= QUIET:
                     ours.done = True
                 continue
-            elif what != "run":
-                continue
+            elif what != "run" or not re.fullmatch("[0-9a-f]{64}", rest[0]) or TIME.search(rest[1]):
+                continue  # the last two: a line cut short, with the next one written on its end
         except (ValueError, IndexError):
             continue
         now = found[-1] if found else None

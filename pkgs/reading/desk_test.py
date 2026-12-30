@@ -78,6 +78,10 @@ class Stretches(unittest.TestCase):
         for tail in (run(300)[:n] for n in range(1, len(run(300)) + 1)):
             log.write_text(start + tail)
             self.assertEqual(desk.stretches(log.read_text().splitlines(keepends=True)), want, tail)
+            # A run that ends up on its end, from a window left open, never changes what was before.
+            glued = f"{start}{tail}{run(900, at='2026-12-30T10:00:00.000Z')}\n"
+            if len(tail) < len(run(300)):
+                self.assertEqual(desk.stretches(glued.splitlines(keepends=True))[0], want[0], tail)
             desk.opened(log.stem, "given")
             self.assertEqual(desk.stretches(log.read_text().splitlines(keepends=True))[0], want[0], tail)
             self.assertEqual(len(desk.stretches(log.read_text().splitlines(keepends=True))), 2, tail)
