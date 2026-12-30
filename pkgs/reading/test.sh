@@ -109,10 +109,47 @@ same "a name with brackets and a plus opens" 200 "$(click "$two" some-ui "$at" '
 same "an unknown version is a plain 404" 404 "$(click "$two" some-ui "$(printf '0%.0s' {1..40})" src/a.ts 1)"
 same "another host name gets nothing" 404 "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$opener/open?key=$two&repo=some-ui&at=$at&file=src/a.ts&line=1")"
 
+# Clicks share one Vim: the bracket file above took a.ts's window, and so on.
+codes() { tmux list-panes -a -F '#{pane_id} #{@reading-code}' | awk '$2==1{print $1}' | paste -sd' '; }
+same "a second file took the first one's window" "$vim" "$(codes)"
+same "and its name" "[id]+.ts first first-page shell theirs" "$(windows)"
+for line in 1 2 3 4 5; do click "$two" some-ui "$at" src/a.ts $line >"$T/c$line" & done; wait $(jobs -p)
+same "five clicks at once all open" "200 200 200 200 200" "$(cat "$T"/c[1-5] | sed 's/200/200 /g;s/ $//')"
+same "in one Vim" "$vim" "$(codes)"
+tmux select-window -t mine:shell
+same "a click from another window" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "brings that one to the front" a.ts "$(tmux display-message -p -t mine: '#W')"
+same "in one Vim still" "$vim" "$(codes)"
+tmux new-session -d -t mine -s view; tmux select-window -t view:theirs; tmux select-window -t mine:shell
+same "a click with two views of the windows" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "shows it in the one reading runs in" "a.ts theirs" "$(tmux display-message -p -t mine: '#W') $(tmux display-message -p -t view: '#W')"
+tmux kill-session -t view
+tmux split-window -d -t "$vim" "sleep 1000"; tmux rename-window -t "$vim" work
+same "a click with my own pane beside it" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "keeps my name for the window" work "$(tmux display-message -p -t "$vim" '#W')"
+tmux kill-pane -a -t "$vim"; same "alone again" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+same "it is named for the file" a.ts "$(tmux display-message -p -t "$vim" '#W')"
+# A slow click, whose version has to be fetched, doesn't replace a later one.
+(cd "$T/far/some-ui.git" && echo late >src/late.ts && git add . && git commit -qm three)
+printf '#!/bin/sh\nsleep 3\nexec git-upload-pack "$@"\n' >"$T/slow"; chmod +x "$T/slow"
+git config --global "url.ext::$T/slow $T/far/.insteadOf" https://github.com/paulgsc/; git config --global protocol.ext.allow always
+git config --global --unset "url.file://$T/far/.insteadOf"
+click "$two" some-ui "$(git -C "$T/far/some-ui.git" rev-parse HEAD)" src/late.ts 1 >"$T/late" & slow=$!; sleep 1
+same "a click while an earlier one is still fetching" 200 "$(click "$two" some-ui "$at" src/a.ts 42)"
+wait $slow; same "the earlier one says so instead of replacing it" "409 a.ts" "$(cat "$T/late") $(tmux display-message -p -t "$vim" '#W')"
+git config --global --unset "url.ext::$T/slow $T/far/.insteadOf"; git config --global "url.file://$T/far/.insteadOf" https://github.com/paulgsc/
+until_ok ready
+
 # Notes: \n on a line, :x keeps it, and gF on its path goes back.
 notes=$HOME/readings/notes.md
 tmux send-keys -t "$vim" '\' n; until_ok shows INSERT
-tmux send-keys -t "$vim" "practice one" Escape ":x" Enter; until_ok test -s "$notes"; sleep 0.3
+tmux send-keys -t "$vim" "practice"; until_ok grep -rq practice "$HOME/readings/drafts"
+same "a click while a note is being written" 200 "$(click "$two" some-ui "$at" src/a.ts 7)"
+same "leaves it alone and opens beside it" 2 "$(codes | wc -w)"
+same "the next click uses that one" 200 "$(click "$two" some-ui "$at" src/a.ts 9)"
+same "so there are still two" 2 "$(codes | wc -w)"
+other=$(codes | tr ' ' '\n' | grep -vx -- "$vim"); tmux kill-pane -t "$other"; until_ok shows INSERT
+tmux send-keys -t "$vim" " one" Escape ":x" Enter; until_ok test -s "$notes"; sleep 0.3
 same "the note names the code and quotes it" "## some-ui/$at/src/a.ts:42|> 42||practice one" "$(sed '/^$/{$d}' "$notes" | paste -sd'|')"
 rm "$T/vim"; tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
 tmux send-keys -t "$vim" "ggwww" "gF"; sleep 0.5
@@ -124,6 +161,9 @@ tmux send-keys -t "$vim" ":only" Enter; sleep 0.3
 # Text typed into another file in a code window counts as unsaved too.
 tmux send-keys -t "$vim" ":Notes" Enter; until_ok shows notes.md
 tmux send-keys -t "$vim" "Gothought of later"; until_ok shows "thought of later"; sleep 0.5
+same "a click while the notes have unsaved text" 200 "$(click "$two" some-ui "$at" src/a.ts 7)"
+until_ok shows "thought of later"; same "leaves them open too" 2 "$(codes | wc -w)"
+tmux kill-pane -t "$(codes | tr ' ' '\n' | grep -vx -- "$vim")"
 say stop; same "stop refuses while the notes have unsaved text" 1 "$(cat "$T/done")"
 has "and names them" "notes.md" "$(cat "$T/said")"
 tmux send-keys -t "$vim" Escape ":q!" Enter; sleep 0.5
@@ -133,8 +173,10 @@ tmux send-keys -t "$vim" "cut off"; until_ok grep -rq "cut off" "$HOME/readings/
 # Another reading takes over; code windows of the old one go with it.
 say second-one; same "another reading replaces it" "second-one second-one-page shell theirs" "$(windows)"
 
+echo "half taken" >"$HOME/readings/drafts/1234567-9.md.7654321" # by a Vim that died doing it
 same "a click there works too" 200 "$(click "$(key)" some-ui "$at" src/a.ts 7)"
 until_ok grep -q "cut off" "$notes"
+until_ok grep -q "half taken" "$notes"; ok "and one a dead Vim had taken but not kept"
 same "the note cut off by the switch was kept" 1 "$(grep -c '^cut off$' "$notes")"
 
 # :w and then :wq is one note.

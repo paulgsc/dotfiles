@@ -24,7 +24,10 @@ in one of them has unsaved text, it says which and closes nothing.
 
 ## In a code window
 
-Vim opens read-only on the linked line. `:q` closes it.
+Vim opens read-only on the linked line. `:q` closes it. The next link you click opens in the
+same window, in place of that file, so there is one Vim however many links you click. If you
+have typed into a note there, or have unsaved text, that window is left alone and the link
+opens in another. An empty note window, and a shell opened inside Vim with `:term`, are closed.
 
 | Type | What happens |
 | --- | --- |

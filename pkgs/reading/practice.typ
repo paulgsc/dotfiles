@@ -42,7 +42,7 @@ No arrow deletes a note once it is kept.
 #try(3)[Press `V`, then `j`, to select two lines. Press `\n`, type `practice two`, then Esc, `:x`, Enter.][The same window. This note belongs to both lines.]
 #try(4)[Press `\n`, type `not this one`, then Esc, `:q!`, Enter.][The window closes and nothing is kept.]
 #try(5)[Type `:Notes`, Enter. Press `gg`, then `w` three times, then `gF`.][First your notes, `practice one` and `practice two`, each under its address and its code. Then `gF` opens the first note's code at its line. If you already had notes, `gg` is on your oldest one.]
-#try(6)[Type `:qa`, Enter, to close Vim. Click #code(L + "pace.ts", 46), press `\n`, type `cut off`, and close the tmux window without saving: Ctrl-b, then `&`, then `y`. Click the link again and type `:Notes`, then press `G`.][`cut off` is among your notes: an unsaved note is recovered the next time a link opens Vim.]
+#try(6)[Type `:qa`, Enter, to close Vim. Click #code(L + "pace.ts", 46), press `\n`, type `cut off`, and close the tmux window without saving: Ctrl-b, then `&`, then `y`. Click the link again and type `:Notes`, then press `G`.][`cut off` is among your notes: an unsaved note is recovered the next time a link opens Vim. Every link you click uses that one window.]
 #try(7)[Type `:NotesCopy`, Enter, then paste into any Windows program.][The notes, as text. Vim says how many it copied. Type `:NotesCopy` again: there is nothing new.]
 
 To clear the practice, open `:Notes`, type `:%d`, Enter, then `:w`, Enter. *That empties the whole file*, so do it only now, before your first real note.
