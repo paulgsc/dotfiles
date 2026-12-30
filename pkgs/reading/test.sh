@@ -28,6 +28,11 @@ printf '#!/bin/sh\n[ "$1" = keep ] && cd "$2" && vim main.rs\n' >"$T/scratch"; c
 export READING_SCRATCH=${real_scratch:-$T/scratch}
 [ -z "$real_scratch" ] || PATH=${real_scratch%/*}:$PATH # as its dev shell has it: it runs itself by name
 
+python3 -B "$here/desk_test.py" "$(dirname "$(grep -oE '/nix/store/[^ "]+/reading\.py' "$reading" | head -1)")" 2>"$T/said" && ok "a log becomes the right stretches" || fail "desk.py"
+# Home, or nothing where home would be until it is started.
+home_port=$((READING_PAGE_PORT + 1000)); export READING_HOME_API=http://127.0.0.1:$home_port/api/v1
+mkdir "$T/home-is"; echo up >"$T/home-is/mode"; cp "$here/week-sample.json" "$T/home-is/week"
+
 # Two repositories "on GitHub", and checkouts that are one commit behind.
 export GIT_CONFIG_GLOBAL=$T/gitconfig
 git config --global user.name t; git config --global user.email t@t; git config --global init.defaultBranch main
@@ -246,8 +251,8 @@ fi
 tmux kill-window -t mine:squatter 2>/dev/null || true; sleep 0.5
 
 # An exercise opens in a scratchpad of its own, on a folder that is kept.
-say week; say stop
-cat >>"$HOME/readings/week/reading.typ" <<TYP
+say drills; say stop
+cat >>"$HOME/readings/drills/reading.typ" <<TYP
 #code("some-ui", "$at", "src/a.ts", 42)
 #exercise("QM-311", 1, "Say hello")[\`\`\`rust
 fn main() {
@@ -256,8 +261,8 @@ fn main() {
 \`\`\`]
 #exercise("QM-311", 2, "Another", "fn main() {}\\n")
 TYP
-same "the page's exercise links are drawn" 2 "$(typst query "$HOME/readings/week/reading.typ" link --field dest | grep -o 'ticket=' | wc -l)"
-say week; same "a page with exercises opens" 0 "$(cat "$T/done")"
+same "the page's exercise links are drawn" 2 "$(typst query "$HOME/readings/drills/reading.typ" link --field dest | grep -o 'ticket=' | wc -l)"
+say drills; same "a page with exercises opens" 0 "$(cat "$T/done")"
 k=$(key); desk=$HOME/.local/share/rr/desk before=$HOME/.cache/rr/desk
 exercise() { curl -s -m 30 -o "$T/body" -w '%{http_code}' "$opener/open?key=$1&ticket=$2&n=$3${4:-}"; }
 pads() { tmux list-panes -a -F '#{pane_id} #{@reading-exercise}' | awk -v which="$1" '$2==which{print $1}' | paste -sd' '; }
@@ -275,14 +280,14 @@ wait_window a.ts; code=$(codes)
 same "a click on an exercise" 200 "$(exercise "$k" QM-311 1)"
 wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
 same "is in front, in a window of its own" QM-311-1 "$(tmux display-message -p -t mine: '#W')"
-same "with the page's program" 'fn main() {|    println!("hello {}", 6 * 7);|}' "$(paste -sd'|' "$desk/week-QM-311-1/main.rs")"
+same "with the page's program" 'fn main() {|    println!("hello {}", 6 * 7);|}' "$(paste -sd'|' "$desk/drills-QM-311-1/main.rs")"
 if [ -n "$real_scratch" ]; then
   run=$(tmux list-panes -t "$vim" -F '#{pane_id}' | grep -vx -- "$vim")
   ran() { grep -q -- "$1" <<<"$(tmux capture-pane -p -t "$run")"; }
   until_ran() { for _ in $(seq 1 300); do ran "$1" && return 0; sleep 0.1; done; tmux capture-pane -p -t "$run"; fail "the pane beside it never said: $1"; }
   until_ran "hello 42"; until_ran "exit 0"; ok "the pane beside it compiled and ran it"
 fi
-tmux send-keys -t "$vim" ":2s/hello/changed/" Enter ":w" Enter; until_ok grep -q changed "$desk/week-QM-311-1/main.rs"
+tmux send-keys -t "$vim" ":2s/hello/changed/" Enter ":w" Enter; until_ok grep -q changed "$desk/drills-QM-311-1/main.rs"
 [ -z "$real_scratch" ] || { until_ran "changed 42"; ok "and again on a save"; }
 tmux select-window -t mine:shell
 same "a second click on it" 200 "$(exercise "$k" QM-311 1)"
@@ -297,36 +302,36 @@ tmux send-keys -t "$vim" "Go// not saved" Escape; until_ok shows "not saved"; sl
 same "a click while it has unsaved text" 200 "$(exercise "$k" QM-311 1)"
 same "keeps it" "$vim" "$(pads QM-311-1)"
 say stop; same "stop refuses while it has unsaved text" 1 "$(cat "$T/done")"
-has "and names it" "week-QM-311-1/main.rs" "$(cat "$T/said")"
-tmux send-keys -t "$vim" ":w" Enter; until_ok grep -q "not saved" "$desk/week-QM-311-1/main.rs"
+has "and names it" "drills-QM-311-1/main.rs" "$(cat "$T/said")"
+tmux send-keys -t "$vim" ":w" Enter; until_ok grep -q "not saved" "$desk/drills-QM-311-1/main.rs"
 say stop; left_are "shell theirs"; same "saved, stop closes it and all that came with it" "shell theirs" "$(windows)"
-kept=$(sha256sum <"$desk/week-QM-311-1/main.rs")
+kept=$(sha256sum <"$desk/drills-QM-311-1/main.rs")
 sleep 1; ! pgrep -f "watch $desk" >/dev/null && ok "nothing is left watching it" || fail "a watcher survived"
 
-say week; same "opened again" 200 "$(exercise "$(key)" QM-311 1)"
+say drills; same "opened again" 200 "$(exercise "$(key)" QM-311 1)"
 wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
 until_ok shows "changed"; ok "the work is still there, with no question asked"
-same "as it was" "$kept" "$(sha256sum <"$desk/week-QM-311-1/main.rs")"
+same "as it was" "$kept" "$(sha256sum <"$desk/drills-QM-311-1/main.rs")"
 tmux send-keys -t "$vim" ":q" Enter
 for _ in $(seq 1 50); do windows | grep -qw QM-311-1 || break; sleep 0.1; done
 hasnt "leaving Vim closes its window" QM-311-1 "$(windows)"
-same "and keeps the folder" "$kept" "$(sha256sum <"$desk/week-QM-311-1/main.rs")"
+same "and keeps the folder" "$kept" "$(sha256sum <"$desk/drills-QM-311-1/main.rs")"
 # A program that never ends goes with its window.
 exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
 if [ -n "$real_scratch" ]; then
   running() { pgrep -f "^$T/run/scratch\.[^/]*/bin\$" | wc -l || true; }
   before_run=$(running)
   echo "fn main() { std::process::Command::new(\"sleep\").arg(\"98$$\").spawn().unwrap(); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" >"$T/forever.rs"
-  tmux send-keys -t "$vim" ":%d | 0read $T/forever.rs | write" Enter; until_ok grep -q loop "$desk/week-QM-311-1/main.rs"
+  tmux send-keys -t "$vim" ":%d | 0read $T/forever.rs | write" Enter; until_ok grep -q loop "$desk/drills-QM-311-1/main.rs"
   for _ in $(seq 1 400); do [ "$(running)" -gt "$before_run" ] && break; sleep 0.1; done
   same "a program that never ends is running" $((before_run + 1)) "$(running)"
   say stop; for _ in $(seq 1 100); do [ "$(running)" = "$before_run" ] && break; sleep 0.1; done
   same "stop ends it too" "$before_run" "$(running)"
   for _ in $(seq 1 30); do pgrep -f "^sleep 98$$\$" >/dev/null || break; sleep 0.1; done
   ! pgrep -f "^sleep 98$$\$" >/dev/null && ok "and what it started" || fail "its child outlived it"
-  say week; exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
+  say drills; exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
 fi
-echo '#nosuch' >>"$HOME/readings/week/reading.typ"
+echo '#nosuch' >>"$HOME/readings/drills/reading.typ"
 tmux select-window -t mine:shell
 same "one that is open is shown even while the page has a mistake" "200 QM-311-1" "$(exercise "$(key)" QM-311 1) $(tmux display-message -p -t mine: '#W')"
 tmux new-session -d -s away "sleep 1000"; tmux move-window -s mine:QM-311-1 -t away:
@@ -338,32 +343,32 @@ has "in plain words" "the page has a mistake" "$(cat "$T/body")"
 say stop
 
 # A folder an older command left in the cache is brought over, and never over another.
-rm "$HOME/readings/week/reading.typ"; say week; say stop
-echo '#for n in range(3, 7) { exercise("QM-311", n, "Moved", "fn main() {}") }' >>"$HOME/readings/week/reading.typ"
-left() { mkdir -p "$before/week-QM-311-$1"; echo "// $2" >"$before/week-QM-311-$1/main.rs"; }
-left 3 "worked in the cache"; left 4 older; left 5 "open now"; touch "$before/week-QM-311-5/.main.rs.swp"
-left 6 "behind a link"; mv "$before/week-QM-311-6" "$T/elsewhere"; ln -s "$T/elsewhere" "$before/week-QM-311-6"
-mkdir -p "$desk/week-QM-311-4"; echo "// newer" >"$desk/week-QM-311-4/main.rs"
-say week; k=$(key)
+rm "$HOME/readings/drills/reading.typ"; say drills; say stop
+echo '#for n in range(3, 7) { exercise("QM-311", n, "Moved", "fn main() {}") }' >>"$HOME/readings/drills/reading.typ"
+left() { mkdir -p "$before/drills-QM-311-$1"; echo "// $2" >"$before/drills-QM-311-$1/main.rs"; }
+left 3 "worked in the cache"; left 4 older; left 5 "open now"; touch "$before/drills-QM-311-5/.main.rs.swp"
+left 6 "behind a link"; mv "$before/drills-QM-311-6" "$T/elsewhere"; ln -s "$T/elsewhere" "$before/drills-QM-311-6"
+mkdir -p "$desk/drills-QM-311-4"; echo "// newer" >"$desk/drills-QM-311-4/main.rs"
+say drills; k=$(key)
 for n in 3 4 5 6; do same "exercise $n opens" 200 "$(exercise "$k" QM-311 $n)"; done
-same "work in the old place is moved" "// worked in the cache" "$(cat "$desk/week-QM-311-3/main.rs")"
-[ ! -e "$before/week-QM-311-3" ] && ok "and not left behind" || fail "still in the cache"
-same "one in both places keeps both" "// newer // older" "$(cat "$desk/week-QM-311-4/main.rs") $(cat "$desk/week-QM-311-4-from-cache/main.rs")"
+same "work in the old place is moved" "// worked in the cache" "$(cat "$desk/drills-QM-311-3/main.rs")"
+[ ! -e "$before/drills-QM-311-3" ] && ok "and not left behind" || fail "still in the cache"
+same "one in both places keeps both" "// newer // older" "$(cat "$desk/drills-QM-311-4/main.rs") $(cat "$desk/drills-QM-311-4-from-cache/main.rs")"
 same "one that is a link is used through it" "// behind a link" "$(cat "$T/elsewhere/main.rs")"
-[ ! -e "$desk/week-QM-311-6" ] && ok "and not copied" || fail "made another"
-[ ! -e "$desk/week-QM-311-5" ] && ok "one a Vim has open there is used where it is" || fail "moved from under a Vim"
-same "and is as it was" "// open now" "$(cat "$before/week-QM-311-5/main.rs")"
-rm "$before/week-QM-311-5/.main.rs.swp"; tmux kill-window -t mine:QM-311-5; say stop
+[ ! -e "$desk/drills-QM-311-6" ] && ok "and not copied" || fail "made another"
+[ ! -e "$desk/drills-QM-311-5" ] && ok "one a Vim has open there is used where it is" || fail "moved from under a Vim"
+same "and is as it was" "// open now" "$(cat "$before/drills-QM-311-5/main.rs")"
+rm "$before/drills-QM-311-5/.main.rs.swp"; tmux kill-window -t mine:QM-311-5; say stop
 
 # A scratchpad that can't open says why, in its window.
-echo '#for n in (8, 9) { exercise("QM-311", n, "Fails", "fn main() {}") }' >>"$HOME/readings/week/reading.typ"
+echo '#for n in (8, 9) { exercise("QM-311", n, "Fails", "fn main() {}") }' >>"$HOME/readings/drills/reading.typ"
 swap() { printf '%s\n' '#!/bin/sh' "$1" >"$T/swapped"; chmod +x "$T/swapped"; }
 usual=$READING_SCRATCH; tmux send-keys -t "$shell" "export READING_SCRATCH=$T/swapped" Enter
 swap '[ "$1" != --help ] || { echo "scratch run FILE"; exit 0; }; echo "scratch: unknown command: $1" >&2; exit 2'
-say week; same "a click with an older scratchpad" 200 "$(exercise "$(key)" QM-311 8)"
+say drills; same "a click with an older scratchpad" 200 "$(exercise "$(key)" QM-311 8)"
 wait_window QM-311-8; vim=$(pads QM-311-8); until_ok shows "Then click the exercise again"
 until_ok shows "still has an older scratchpad"; until_ok shows "nix develop --refresh"; ok "says so, and how to take the new one"
-[ -s "$desk/week-QM-311-8/main.rs" ] && ok "the exercise's folder is there for the next click" || fail "no folder"
+[ -s "$desk/drills-QM-311-8/main.rs" ] && ok "the exercise's folder is there for the next click" || fail "no folder"
 tmux send-keys -t "$vim" Enter
 swap '[ "$1" != --help ] || { echo "scratch keep DIR"; exit 0; }; echo "no such toolchain" >&2; exit 1'
 same "a click when it fails otherwise" 200 "$(exercise "$(key)" QM-311 9)"
@@ -413,4 +418,54 @@ mkdir "$HOME/readings/2026-w01"; echo "= Mine" >"$HOME/readings/2026-w01/reading
 say 2026-w01; same "a page of mine named like a week, with no week there, opens as it is" "0 = Mine" "$(cat "$T/done" "$HOME/readings/2026-w01/reading.typ" | paste -sd' ')"; say stop
 sed 's#some-ui.rust-desk-week/1#some-ui.rust-desk-week/2#' "$here/week-sample.json" >"$page_dir/week.json"
 drawn no && fail "drew an unknown format" || has "an unknown format is refused in words" "a format this page doesn't know" "$(cat "$T/said")"
+
+# Home: pairing, the week from there, and the work told.
+token=$HOME/.local/state/reading/desk-token
+mv "$page_dir" "$T/a-week"; say 2026-w47; same "with no pairing and no week here, nothing opens" 1 "$(cat "$T/done")"
+has "and it says what to run" "run \`reading pair\`" "$(cat "$T/said")"
+python3 "$here/fake-home.py" "$T/home-is" "$home_port" & fake=$!
+trap 'kill $fake 2>/dev/null || true; tmux kill-server 2>/dev/null || true; sleep 0.5; rm -rf "$T"' EXIT
+for _ in $(seq 1 50); do (exec 8<>"/dev/tcp/127.0.0.1/$home_port") 2>/dev/null && break; sleep 0.1; done
+types() { # `reading pair`, with $1 typed at its prompt
+  rm -f "$T/done"; tmux send-keys -t "$shell" "clear; $reading pair; echo \$? >$T/done" Enter
+  vim=$shell; until_ok shows "won't show as you type"; tmux send-keys -t "$shell" "$1" Enter
+  for _ in $(seq 1 100); do [ -s "$T/done" ] && return 0; sleep 0.1; done; fail "pairing didn't finish"
+}
+types WRONG111; same "a wrong code pairs nothing" "1 no" "$(cat "$T/done") $([ -e "$token" ] && echo yes || echo no)"
+types ABCD1234; same "the right one does" 0 "$(cat "$T/done")"
+has "and says for how long" "Paired. It lasts until" "$(tmux capture-pane -p -t "$shell")"
+hasnt "neither the code nor the token is on screen" "ABCD1234" "$(tmux capture-pane -p -S - -t "$shell")"
+hasnt "nor the token" "the-desks-token" "$(tmux capture-pane -p -S - -t "$shell")"
+same "only its owner can read the token" "600 700" "$(stat -c %a "$token") $(stat -c %a "$(dirname "$token")")"
+
+say week; same "the newest week comes from home and opens" 0 "$(cat "$T/done")"
+same "as home gave it" "$(sha256sum <"$here/week-sample.json")" "$(sha256sum <"$HOME/readings/2026-w47/week.json")"
+sed 's/"title": "Print each/"title": "NEWER Print each/' "$here/week-sample.json" >"$T/home-is/week"
+say 2026-w47; same "a newer revision replaces it" 1 "$(grep -c NEWER "$HOME/readings/2026-w47/week.json")"
+say 2026-w47; same "and an unchanged one isn't sent again" 1 "$(tail -1 "$T/home-is/asked" | grep -c 'GET /api/v1/rust-desk/weeks/2026-w47')"
+echo down >"$T/home-is/mode"; say 2026-w47; same "with home away, the week that is here opens" 0 "$(cat "$T/done")"
+has "and it says so" "Opened as it is here: home couldn't take it just now (503)" "$(cat "$T/said")"
+say week; same "by \`week\` too" 0 "$(cat "$T/done")"
+
+log=$HOME/.local/share/rr/log/2026-w47-TB-101-1.log
+same "an exercise opens with home away" 200 "$(exercise "$(key)" TB-101 1)"; wait_window TB-101-1
+until_ok grep -q " open [0-9a-f]\{64\}\$" "$log"; ok "and its opening is noted"
+if [ -n "$real_scratch" ]; then until_ok grep -q " ran .* 1 [0-9a-f]\{64\} main.rs" "$log"; ok "as is each run, with how it ended"; fi
+hasnt "nothing of the program is in it" "struct Foo" "$(cat "$log")"
+say stop
+# A stretch that is over: two runs ten seconds apart on an earlier boot, the second changed and ending well.
+told() { grep -c 'POST /api/v1/rust-desk/stretches' "$T/home-is/asked" || true; }
+sha=$(printf x | sha256sum | cut -d' ' -f1)
+printf '%s\n' "2026-11-17T10:00:00.000Z earlier 50.00 run $sha main.rs" "2026-11-17T10:00:10.000Z earlier 60.00 run $sha main.rs" "2026-11-17T10:00:11.000Z earlier 61.00 ran 60.00 0 $sha main.rs" >>"$log"
+send() { "$reading" _send >"$T/said" 2>&1; }
+send && fail "sent to a home that is down" || ok "sending fails while home is away"
+say 2026-w47; has "and the next reading says what waits" "1 stretch of work not at home yet: home couldn't take it just now (503)" "$(cat "$T/said")"
+echo refuses >"$T/home-is/mode"; send && fail "a refusal passed" || has "a refusal is said" "home refused work on 2026-w47 TB-101, exercise 1 (409)" "$(cat "$T/said")"
+echo unpaired >"$T/home-is/mode"; send && fail "sent unpaired" || has "so is a pairing that ended" "run \`reading pair\`" "$(cat "$T/said")"
+before=$(told); echo up >"$T/home-is/mode"; send && ok "and with home back, it goes" || fail "didn't go"
+send; same "once" $((before + 1)) "$(told)"
+same "with these facts and no others" '"week": "2026-w47", "ticket": "TB-101", "exercise": 1, "at": "2026-11-17T10:00:00.000Z", "seconds": 10, "runs": 2, "done": true}' "$(grep POST.*stretches "$T/home-is/asked" | tail -1 | sed 's/.*{"id": "[0-9a-f-]*", //')"
+same "under the same id each time" 1 "$(grep POST.*stretches "$T/home-is/asked" | grep -o '"id": "[^"]*"' | sort -u | wc -l)"
+say 2026-w47; hasnt "then nothing is said to wait" "not at home" "$(cat "$T/said")"; say stop
+kill $fake
 echo "all good"

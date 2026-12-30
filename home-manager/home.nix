@@ -126,6 +126,29 @@
       };
     };
 
+    # Tells home how long Rust Rounds' exercises were worked on (docs/reading.md). Work
+    # that home hasn't taken stays on this machine and goes the next time.
+    services.reading-send = {
+      Unit = {
+        Description = "Send measured exercise time home";
+        ConditionPathExists = "%S/reading/desk-token"; # only once `reading pair` was run
+      };
+      Service = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.reading}/bin/reading _send";
+      };
+    };
+
+    timers.reading-send = {
+      Unit = {Description = "Send measured exercise time home";};
+      Timer = {
+        # By the clock: counted from its last run, it might never run again once
+        # the condition above had skipped it.
+        OnCalendar = "*:0/5";
+      };
+      Install = {WantedBy = ["timers.target"];};
+    };
+
     timers.hm-garbage-collector = {
       Unit = {Description = "Weekly cleanup of Home Manager generations";};
       Timer = {
