@@ -58,7 +58,9 @@ from `prefix S`:
   unless one has unsaved text: then it says which and closes nothing.
 
 The first click after the toolchain was fetched or removed can take a few minutes. If the
-scratchpad doesn't open, its window says so and waits for Enter.
+scratchpad doesn't open, its window says so and waits for Enter. Nix can go on using an older
+scratchpad for up to an hour after a new one is out. One too old to keep a folder is named as
+such there, with the command that takes the new one.
 
 ## Write one
 
@@ -121,8 +123,9 @@ them. If you close the first, open a new one to get the page back.
 - The opener takes only the listed repositories, full commits, plain paths and line numbers.
   It opens a read-only copy from `~/.cache/readings`, and a file's modelines set nothing.
 - An exercise's link carries only its ticket and number. The program comes from the page that is
-  open, never from the link. It then compiles and runs as you, with no sandbox, so open only
-  exercises whose source you trust.
+  open, never from the link. A click compiles and runs it at once, before you have read it in
+  Vim, and again on every save. It runs as you, with no sandbox: it can read and change what you
+  can. So open only pages you trust.
 - `:TypstPreview` keeps its own port, 3141, and works beside this.
 
 `pkgs/reading/test.sh` runs all of it in a throwaway home and tmux server. CI runs it too.

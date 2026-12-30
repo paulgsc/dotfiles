@@ -329,6 +329,22 @@ same "one in both places keeps both" "// newer // older" "$(cat "$desk/week-QM-3
 same "and is as it was" "// open now" "$(cat "$before/week-QM-311-5/main.rs")"
 rm "$before/week-QM-311-5/.main.rs.swp"; tmux kill-window -t mine:QM-311-5; say stop
 
+# A scratchpad that can't open says why, in its window.
+echo '#for n in (8, 9) { exercise("QM-311", n, "Fails", "fn main() {}") }' >>"$HOME/readings/week/reading.typ"
+swap() { printf '%s\n' '#!/bin/sh' "$1" >"$T/swapped"; chmod +x "$T/swapped"; }
+usual=$READING_SCRATCH; tmux send-keys -t "$shell" "export READING_SCRATCH=$T/swapped" Enter
+swap '[ "$1" != --help ] || { echo "scratch run FILE"; exit 0; }; echo "scratch: unknown command: $1" >&2; exit 2'
+say week; same "a click with an older scratchpad" 200 "$(exercise "$(key)" QM-311 8)"
+wait_window QM-311-8; vim=$(pads QM-311-8); until_ok shows "Enter closes this window"
+until_ok shows "still has an older scratchpad"; until_ok shows "nix develop --refresh"; ok "says so, and how to take the new one"
+[ -s "$desk/week-QM-311-8/main.rs" ] && ok "the exercise's folder is there for the next click" || fail "no folder"
+tmux send-keys -t "$vim" Enter
+swap '[ "$1" != --help ] || { echo "scratch keep DIR"; exit 0; }; echo "no such toolchain" >&2; exit 1'
+same "a click when it fails otherwise" 200 "$(exercise "$(key)" QM-311 9)"
+wait_window QM-311-9; vim=$(pads QM-311-9); until_ok shows "The scratchpad didn't open."; until_ok shows "no such toolchain"
+hasnt "doesn't blame its age" older "$(tmux capture-pane -p -t "$vim")"
+tmux send-keys -t "$vim" Enter; tmux send-keys -t "$shell" "export READING_SCRATCH=$usual" Enter; say stop
+
 # Rust Rounds' week, drawn from its file.
 say 2026-w47; same "a week that isn't here isn't made up" 1 "$(cat "$T/done")"
 has "and it says so" "isn't on this machine" "$(cat "$T/said")"
@@ -341,6 +357,20 @@ same "code in it is a code link" 2 "$(typst query "$page_dir/reading.typ" link -
 same "an exercise in it opens" 200 "$(exercise "$(key)" TB-101 1)"
 wait_window TB-101-1; has "on the week's own folder" "struct Foo" "$(cat "$desk/2026-w47-TB-101-1/main.rs")"
 say stop
+# Its words are words: Typst in them is shown, never run.
+python3 - "$here/week-sample.json" "$page_dir/week.json" <<'PY'
+import json, sys
+week = json.load(open(sys.argv[1]))
+WORDS = '#panic("ran") *b* _i_ $x$ <key> @key = H \\ `#panic("tick")` // c'
+def swap(it, name=""):
+    if isinstance(it, dict): return {k: swap(v, k) for k, v in it.items()}
+    if isinstance(it, list): return [swap(v, name) for v in it]
+    kept = {"schema", "opens", "due", "language", "kind", "outcome", "url", "repo", "commit", "path", "base", "code"}
+    return WORDS if isinstance(it, str) and name not in kept else it
+json.dump(swap(week), open(sys.argv[2], "w"))
+PY
+drawn no && ok "a week whose every word is Typst is drawn" || fail "its words ran"
+same "and shown as it is written" 1 "$(typst query "$page_dir/reading.typ" 'heading.where(level: 1)' | grep -cF '#panic(\"ran\") *b* _i_ $x$ <key> @key = H \\ ')"
 for field in expect ran bestFit best; do
   sed "0,/\"id\": \"TB-101\"/s//\"$field\": \"E0507\", &/" "$here/week-sample.json" >"$page_dir/week.json"
   drawn no && fail "drew a page with a ticket's $field" || has "a ticket's $field stops the page" "holds a ticket's answer" "$(cat "$T/said")"

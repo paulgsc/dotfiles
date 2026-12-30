@@ -33,6 +33,20 @@ DESK = pathlib.Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share"
 DESK_BEFORE = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "rr" / "desk"
 # The scratchpad (docs/rust-scratchpad.md), on a folder it keeps. The variable is for tests.
 SCRATCH = [os.environ["READING_SCRATCH"]] if "READING_SCRATCH" in os.environ else ["nix", "develop", "github:paulgsc/scratch#scratchpad", "-c", "scratch"]
+# Runs it, and keeps what went wrong on screen. Nix may still hold a scratch from before `keep`.
+HELD_OPEN = """
+folder=$1; shift
+"$@" keep "$folder" && exit
+if help=$("$@" --help 2>/dev/null) && ! printf %s "$help" | grep -q "scratch keep"; then
+  echo "This machine still has an older scratchpad, which can't keep an exercise. To take the new one:"
+  echo "  nix develop --refresh github:paulgsc/scratch#scratchpad -c true"
+  echo "Then click the exercise again."
+else
+  echo "The scratchpad didn't open."
+fi
+echo "Enter closes this window."
+read -r _
+"""
 # The only repositories a link may open, each checked out at ~/dev/<name>.
 REPOS = ("some-ui", "server")
 # Fixed, because the ssh config forwards them. The variables are for tests.
@@ -426,9 +440,7 @@ def show_exercise(click, exercise, session, tag):
                         pass
             except (OSError, shutil.Error) as error:
                 raise Trouble(f"couldn't make the exercise's folder: {error}") from None
-            # A shell around it only so that what went wrong stays on screen.
-            held_open = '"$@" || { echo "The scratchpad didn\'t open. Enter closes this window."; read -r _; }'
-            pane = new_pane(session, which, tag, ["/bin/sh", "-c", held_open, "sh", *SCRATCH, "keep", str(folder)], front=True)
+            pane = new_pane(session, which, tag, ["/bin/sh", "-c", HELD_OPEN, "sh", str(folder), *SCRATCH], front=True)
             tmux("set-option", "-p", "-t", pane, "@reading-exercise", which)
         newest = click
     return 200, ""
