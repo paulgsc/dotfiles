@@ -108,6 +108,9 @@
     " and docs/rust-scratchpad.md.
     source ${./.}/scratch.vim
 
+    " --- Folding by brackets: za on a line that opens a block ---
+    source ${./.}/folds.vim
+
     augroup slint_syntax
         autocmd!
         autocmd BufNewFile,BufRead *.slint setfiletype slint

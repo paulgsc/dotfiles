@@ -88,6 +88,13 @@ call ale#linter#Define('typst', {
 let g:typst_preview_bind = get(g:, 'typst_preview_bind', 'nixos.local:3141')
 let g:typst_preview_url = get(g:, 'typst_preview_url', 'http://nixos.local:3141/')
 
+" Whether arriving in a Typst buffer starts the preview by itself. `reading`
+" (docs/reading.md) sets 0 for the Vims it opens: it serves its own page, on
+" its own port, and a second preview here would only contend for 3141. An
+" explicit :TypstPreview start still works, and from then on the preview
+" follows the active buffer as usual.
+let g:typst_preview_auto = get(g:, 'typst_preview_auto', 1)
+
 " --- Live tracing: persist tinymist's stderr, don't wrap the process -------
 " tinymist v0.14.18 has no --log-filter flag or TINYMIST_LOG variable --
 " confirmed directly against crates/tinymist/src/log.rs: InitLogOpts is a
@@ -588,6 +595,10 @@ function! s:ObserveBuffer(bufnr, auto, is_navigation) abort
 
   if getbufvar(a:bufnr, '&filetype') !=# 'typst'
     call s:SetDesiredEntry('', a:auto)
+    return
+  endif
+
+  if a:auto && !g:typst_preview_auto && empty(s:preview.desired_entry)
     return
   endif
 
