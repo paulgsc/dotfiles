@@ -292,7 +292,7 @@ def show_vim(click, session, title, tag, argv):
 
 def show(asked, key, session, tag):
     """(status, words) for one click."""
-    click = next(clicks)
+    click, came = next(clicks), time.monotonic()
     repo, at, path, line = (asked.get(k, "") for k in ("repo", "at", "file", "line"))
     if not hmac.compare_digest(asked.get("key", "").encode(), key.encode()) or repo not in REPOS or not re.fullmatch("[0-9a-f]{40}", at):
         return 403, "not a link from the reading that is open"
@@ -322,7 +322,8 @@ def show(asked, key, session, tag):
     vim = [shutil.which("vim"), "-R", "--cmd", "set shortmess+=A", "--cmd", "autocmd BufReadPre * setlocal nomodeline", "--cmd", "let g:ale_enabled = 0"]
     vim += ["-S", str(NOTES), "--cmd", "let g:typst_preview_auto = 0", f"+{line}", "-c", "normal! zz", "--", str(kept)]
     try:
-        if not show_vim(click, session, kept.name, tag, vim):
+        # Clicks at almost the same moment: the last one is what was wanted, and nothing is said.
+        if not show_vim(click, session, kept.name, tag, vim) and time.monotonic() - came > 2:
             return 409, "you clicked something else while this was being fetched. It's here now: click it again"
     except Trouble as trouble:
         return 500, str(trouble)
