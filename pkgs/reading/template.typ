@@ -10,6 +10,17 @@
 // Name a version once, then link into it: #app("apps/www/src/lib/home-link/pace.ts", 45)
 #let app = code.with("some-ui", "82146bb87dd280693a75e2e479dfdfc8552694ef")
 
+// An exercise: its ticket, its number there, its title, and a whole Rust program that uses only std.
+// A click opens it in a scratchpad that is kept. #exercise("QM-311", 1, "Move out of a Vec")[```rust fn main() {} ```]
+#let exercise(ticket, n, title, body) = {
+  let program = if type(body) == str { body } else if body.func() == raw { body.text } else { body.children.find(it => it.func() == raw).text }
+  [#metadata((ticket: ticket, n: n, program: program)) <exercise>]
+  link(
+    opener + "/open?key=" + key + "&ticket=" + ticket + "&n=" + str(n),
+    box(text(fill: rgb("#0b57d0"), [#title (open the scratchpad)])),
+  )
+}
+
 #set document(title: "@NAME@")
 #set page(width: 17cm, height: auto, margin: (x: 1.6cm, y: 1.8cm))
 #set text(size: 11.5pt)

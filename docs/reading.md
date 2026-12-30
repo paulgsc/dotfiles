@@ -1,4 +1,4 @@
-# Readings: a page whose code links open in Vim
+# Readings: a page whose links open code in Vim, and exercises in a scratchpad
 
 A reading is a Typst page about some code. It shows in the browser on Windows, and a click
 on a code link opens that file in Vim on the server, at the line and the version the page
@@ -41,6 +41,23 @@ note's window dies before `:x`, the next code window you open puts what you had 
 notes. If a window dies while you're editing `:Notes` itself, the next `reading NAME` says how
 to get that text back.
 
+## In an exercise's window
+
+A click on an exercise opens it in the [scratchpad](rust-scratchpad.md): Vim on `main.rs` on the
+left, and on the right a pane that compiles, lints and runs it on every save. Two things differ
+from `prefix S`:
+
+- **It is kept.** The folder is `~/.cache/rr/desk/<reading>-<ticket>-<number>`. The page's
+  program is written there only when there is no `main.rs`, so your work is never written over.
+  Closing the window deletes nothing, and the next click opens it as you left it. To start again
+  from the page's program, delete the folder.
+- **One window each.** Clicking an exercise that is open shows its window. Clicks on code never
+  use an exercise's window. `reading stop`, or opening another reading, closes exercises too,
+  unless one has unsaved text: then it says which and closes nothing.
+
+The first click after the toolchain was fetched or removed can take a few minutes. If the
+scratchpad doesn't open, its window says so and waits for Enter.
+
 ## Write one
 
 The template has definitions, the law that should hold, and where the code keeps it or
@@ -53,6 +70,18 @@ breaks it. A link is a repository, a full 40-character commit, a file and a line
 `REPOS` in `pkgs/reading/reading.py` lists the repositories a link may open. Each is checked
 out at `~/dev/<name>`. When a reading starts, it fetches the linked commits you don't have
 yet, over https, without moving a branch. A link you add later is fetched when clicked.
+
+An exercise is a ticket, its number there, a title and a whole Rust program that uses only
+`std`. The program can be a raw block, as here, or a string:
+
+````typst
+#exercise("QM-311", 1, "Move out of a Vec")[```rust
+fn main() {}
+```]
+````
+
+A reading made before exercises existed doesn't have `#exercise`: copy its definition from
+`pkgs/reading/template.typ`.
 
 ## Reach it from Windows
 
@@ -77,6 +106,9 @@ them. If you close the first, open a new one to get the page back.
   reads your browser's history.
 - The opener takes only the listed repositories, full commits, plain paths and line numbers.
   It opens a read-only copy from `~/.cache/readings`, and a file's modelines set nothing.
+- An exercise's link carries only its ticket and number. The program comes from the page that is
+  open, never from the link. It then compiles and runs as you, with no sandbox, so open only
+  exercises whose source you trust.
 - `:TypstPreview` keeps its own port, 3141, and works beside this.
 
 `pkgs/reading/test.sh` runs all of it in a throwaway home and tmux server. CI runs it too.
