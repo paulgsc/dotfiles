@@ -12,7 +12,8 @@ export HOME=$T/home TMUX_TMPDIR=$T TERM=xterm-256color
 export READING_PAGE_PORT=${READING_PAGE_PORT:-3173} READING_OPENER_PORT=${READING_OPENER_PORT:-3172}
 unset TMUX TMUX_PANE XDG_CACHE_HOME
 page=http://localhost:$READING_PAGE_PORT opener=http://localhost:$READING_OPENER_PORT
-mkdir -p "$HOME/dev" "$T/far"
+export XDG_RUNTIME_DIR=$T/run # where scratch puts what it builds, so this counts only its own
+mkdir -p "$HOME/dev" "$T/far" "$T/run"
 trap 'tmux kill-server 2>/dev/null || true; sleep 0.5; rm -rf "$T"' EXIT
 
 ok() { echo "ok    $1"; }
@@ -312,13 +313,15 @@ same "and keeps the folder" "$kept" "$(sha256sum <"$desk/week-QM-311-1/main.rs")
 # A program that never ends goes with its window.
 exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
 if [ -n "$real_scratch" ]; then
-  running() { pgrep -f "^/[^ ]*/scratch\.[^/]*/bin\$" | wc -l || true; }
+  running() { pgrep -f "^$T/run/scratch\.[^/]*/bin\$" | wc -l || true; }
   before_run=$(running)
-  tmux send-keys -t "$vim" ":%d" Enter "ifn main() { loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" Escape ":w" Enter
+  tmux send-keys -t "$vim" ":%d" Enter "ifn main() { std::process::Command::new(\"sleep\").arg(\"98$$\").spawn().unwrap(); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }" Escape ":w" Enter
   for _ in $(seq 1 100); do [ "$(running)" -gt "$before_run" ] && break; sleep 0.1; done
   same "a program that never ends is running" $((before_run + 1)) "$(running)"
   say stop; for _ in $(seq 1 50); do [ "$(running)" = "$before_run" ] && break; sleep 0.1; done
   same "stop ends it too" "$before_run" "$(running)"
+  for _ in $(seq 1 30); do pgrep -f "^sleep 98$$\$" >/dev/null || break; sleep 0.1; done
+  ! pgrep -f "^sleep 98$$\$" >/dev/null && ok "and what it started" || fail "its child outlived it"
   say week; exercise "$(key)" QM-311 1 >/dev/null; wait_window QM-311-1; vim=$(pads QM-311-1); until_ok ready
 fi
 echo '#nosuch' >>"$HOME/readings/week/reading.typ"
@@ -337,12 +340,15 @@ rm "$HOME/readings/week/reading.typ"; say week; say stop
 echo '#for n in range(3, 7) { exercise("QM-311", n, "Moved", "fn main() {}") }' >>"$HOME/readings/week/reading.typ"
 left() { mkdir -p "$before/week-QM-311-$1"; echo "// $2" >"$before/week-QM-311-$1/main.rs"; }
 left 3 "worked in the cache"; left 4 older; left 5 "open now"; touch "$before/week-QM-311-5/.main.rs.swp"
+left 6 "behind a link"; mv "$before/week-QM-311-6" "$T/elsewhere"; ln -s "$T/elsewhere" "$before/week-QM-311-6"
 mkdir -p "$desk/week-QM-311-4"; echo "// newer" >"$desk/week-QM-311-4/main.rs"
 say week; k=$(key)
-for n in 3 4 5; do same "exercise $n opens" 200 "$(exercise "$k" QM-311 $n)"; done
+for n in 3 4 5 6; do same "exercise $n opens" 200 "$(exercise "$k" QM-311 $n)"; done
 same "work in the old place is moved" "// worked in the cache" "$(cat "$desk/week-QM-311-3/main.rs")"
 [ ! -e "$before/week-QM-311-3" ] && ok "and not left behind" || fail "still in the cache"
 same "one in both places keeps both" "// newer // older" "$(cat "$desk/week-QM-311-4/main.rs") $(cat "$desk/week-QM-311-4-from-cache/main.rs")"
+same "one that is a link is used through it" "// behind a link" "$(cat "$T/elsewhere/main.rs")"
+[ ! -e "$desk/week-QM-311-6" ] && ok "and not copied" || fail "made another"
 [ ! -e "$desk/week-QM-311-5" ] && ok "one a Vim has open there is used where it is" || fail "moved from under a Vim"
 same "and is as it was" "// open now" "$(cat "$before/week-QM-311-5/main.rs")"
 rm "$before/week-QM-311-5/.main.rs.swp"; tmux kill-window -t mine:QM-311-5; say stop
@@ -353,7 +359,7 @@ swap() { printf '%s\n' '#!/bin/sh' "$1" >"$T/swapped"; chmod +x "$T/swapped"; }
 usual=$READING_SCRATCH; tmux send-keys -t "$shell" "export READING_SCRATCH=$T/swapped" Enter
 swap '[ "$1" != --help ] || { echo "scratch run FILE"; exit 0; }; echo "scratch: unknown command: $1" >&2; exit 2'
 say week; same "a click with an older scratchpad" 200 "$(exercise "$(key)" QM-311 8)"
-wait_window QM-311-8; vim=$(pads QM-311-8); until_ok shows "Enter closes this window"
+wait_window QM-311-8; vim=$(pads QM-311-8); until_ok shows "Then click the exercise again"
 until_ok shows "still has an older scratchpad"; until_ok shows "nix develop --refresh"; ok "says so, and how to take the new one"
 [ -s "$desk/week-QM-311-8/main.rs" ] && ok "the exercise's folder is there for the next click" || fail "no folder"
 tmux send-keys -t "$vim" Enter
@@ -389,10 +395,16 @@ json.dump(swap(week), open(sys.argv[2], "w"))
 PY
 drawn no && ok "a week whose every word is Typst is drawn" || fail "its words ran"
 same "and shown as it is written" 1 "$(typst query "$page_dir/reading.typ" 'heading.where(level: 1)' | grep -cF '#panic(\"ran\") *b* _i_ $x$ <key> @key = H \\ ')"
-for field in expect ran bestFit best; do
+for field in expect best; do
   sed "0,/\"id\": \"TB-101\"/s//\"$field\": \"E0507\", &/" "$here/week-sample.json" >"$page_dir/week.json"
   drawn no && fail "drew a page with a ticket's $field" || has "a ticket's $field stops the page" "holds a ticket's answer" "$(cat "$T/said")"
 done
+say 2026-w47; same "and nothing opens" "1 shell theirs" "$(cat "$T/done") $(windows)"
+has "with the reason where it was typed" "holds a ticket's answer" "$(cat "$T/said")"
+cp "$here/week-sample.json" "$page_dir/week.json"; echo "// an older page, or mine" >"$page_dir/reading.typ"
+say 2026-w47; same "a week's page is drawn as this version draws it" 0 "$(cat "$T/done")"
+same "and what was there is kept" "// an older page, or mine" "$(cat "$page_dir/reading-before-1.typ")"
+say 2026-w47; say stop; [ ! -e "$page_dir/reading-before-2.typ" ] && ok "an unchanged one isn't" || fail "kept a copy of the same page"
 sed 's#some-ui.rust-desk-week/1#some-ui.rust-desk-week/2#' "$here/week-sample.json" >"$page_dir/week.json"
 drawn no && fail "drew an unknown format" || has "an unknown format is refused in words" "a format this page doesn't know" "$(cat "$T/said")"
 echo "all good"

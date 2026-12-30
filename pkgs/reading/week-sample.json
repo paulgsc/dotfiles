@@ -555,8 +555,7 @@
       "What does Arc do differently?"
      ],
      "expect": {
-      "outcome": "compile-error",
-      "code": "E0277"
+      "outcome": "compile-error"
      },
      "kind": "starter",
      "language": "rust"

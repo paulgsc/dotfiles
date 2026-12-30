@@ -9,7 +9,7 @@
 # closed. One of them runs `reading _serve`: the live page (tinymist) and the opener,
 # which turns a click on a code link into a read-only Vim at that line, and a click on an
 # exercise into its scratchpad.
-import collections, ctypes, dataclasses, fcntl, hmac, http.client, http.server, itertools, json, os, pathlib, re, secrets
+import collections, ctypes, dataclasses, errno, fcntl, hmac, http.client, http.server, itertools, json, os, pathlib, re, secrets
 import shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from typing import assert_never
@@ -40,11 +40,10 @@ folder=$1; shift
 if help=$("$@" --help 2>/dev/null) && ! printf %s "$help" | grep -q "scratch keep"; then
   echo "This machine still has an older scratchpad, which can't keep an exercise. To take the new one:"
   echo "  nix develop --refresh github:paulgsc/scratch#scratchpad -c true"
-  echo "Then click the exercise again."
 else
   echo "The scratchpad didn't open."
 fi
-echo "Enter closes this window."
+echo "Enter closes this window. Then click the exercise again."
 read -r _
 """
 # The only repositories a link may open, each checked out at ~/dev/<name>.
@@ -186,6 +185,19 @@ def list_all():
         print("No readings yet. `reading NAME` makes one.")
 
 
+def draw_week(source):
+    """The week's page as this version draws it. One that was changed by hand is kept beside it."""
+    if source.read_text() != WEEK.read_text():
+        kept = next(each for n in itertools.count(1) if not (each := source.with_name(f"reading-before-{n}.typ")).exists())
+        source.rename(kept)
+        source.write_text(WEEK.read_text())
+        print(f"Drawn afresh. The page as it was: ~/{kept.relative_to(HOME)}")
+    ran = subprocess.run(["typst", "query", str(source), "<exercise>"], capture_output=True, text=True)
+    if ran.returncode:
+        why = re.search(r"^error: (?:assertion failed: |panicked with: )?(.*)", ran.stderr, re.M)
+        raise Trouble(f"this week can't be drawn: {why[1] if why else 'Typst said nothing'}")
+
+
 def open_one(name):
     if not NAME.fullmatch(name):
         raise Trouble("a name is letters, digits, dots, dashes and underscores")
@@ -206,9 +218,12 @@ def open_one(name):
         if not week and re.fullmatch("[0-9]{4}-w[0-9]{2}", name):
             raise Trouble(f"the week {name} isn't on this machine")
         source.parent.mkdir(parents=True, exist_ok=True)
-        page = WEEK if week else PRACTICE if name == "practice" else TEMPLATE
-        source.write_text(page.read_text().replace("@NAME@", name))
+        page = PRACTICE if name == "practice" else TEMPLATE
+        source.write_text((WEEK if week else page).read_text().replace("@NAME@", name))
         print(f"New reading: ~/{source.relative_to(HOME)}")
+
+    if (source.parent / "week.json").exists():
+        draw_week(source)
 
     ports = (f"READING_PAGE_PORT={PAGE}", f"READING_OPENER_PORT={OPENER}")
     if "READING_SCRATCH" in os.environ:
@@ -395,18 +410,31 @@ def starter(name, exercise):
 
 
 def desk_folder(name):
-    """The exercise's kept folder, with what an older command left in the cache brought here first."""
+    """The exercise's kept folder, with what an older command left in the cache brought here first.
+
+    The phone's command keeps the same rules (some-ui, box-commands, `deskFolder`).
+    """
     folder, before = DESK / name, DESK_BEFORE / name
-    if before.is_dir() and not before.is_symlink() and before != folder:
-        if any(before.glob(".*.sw?")):  # open in a Vim now, or one died there: moving it would lose text
-            if not folder.exists():
+    if before.is_dir() and not (folder.exists() and before.samefile(folder)):
+        # A link, or a swap file: a Vim has it open, or died there with text that is found by its place.
+        if before.is_symlink() or any(before.glob(".*.sw?")):
+            if not folder.is_dir():
                 return before
         else:
             # Never into a folder that is there: then it goes beside, and both are kept.
-            to = next((each for each in (folder, DESK / f"{name}-from-cache") if not each.exists()), None)
+            to = next((each for each in (folder, DESK / f"{name}-from-cache") if not os.path.lexists(each)), None)
             if to:
-                to.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(before, to)
+                DESK.mkdir(parents=True, exist_ok=True)
+                try:
+                    before.rename(to)  # an open editor follows it
+                except OSError as error:
+                    if error.errno != errno.EXDEV:
+                        raise
+                    # Another disk: copied, put in place in one step, and only then removed.
+                    with tempfile.TemporaryDirectory(prefix=".moving.", dir=DESK) as part:
+                        shutil.copytree(before, pathlib.Path(part) / "desk", symlinks=True)
+                        (pathlib.Path(part) / "desk").rename(to)
+                    shutil.rmtree(before)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

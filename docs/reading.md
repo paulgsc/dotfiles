@@ -51,8 +51,9 @@ from `prefix S`:
   program is written there only when there is no `main.rs`, so your work is never written over.
   Closing the window deletes nothing, and the next click opens it as you left it. To start again
   from the page's program, delete the folder. One left in `~/.cache/rr/desk` by an older command
-  is moved here on the first click. If both exist, the old one is kept beside it, as
-  `…-from-cache`. If a Vim has it open there, it is used where it is.
+  is moved here on the first click, or, if this one is there already, beside it as `…-from-cache`.
+  One that is a link, or holds a Vim's swap file, isn't moved: it is used where it is, unless
+  this one is there.
 - **One window each.** Clicking an exercise that is open shows its window. Clicks on code never
   use an exercise's window. `reading stop`, or opening another reading, closes exercises too,
   unless one has unsaved text: then it says which and closes nothing.
@@ -90,14 +91,14 @@ A reading made before exercises existed doesn't have `#exercise`: copy its defin
 ## Rust Rounds' week
 
 `reading 2027-w01` opens that week as a page, when `~/readings/2027-w01/week.json` is there.
-Nothing fetches that file yet. The page is drawn from it by `pkgs/reading/week.typ`, so the same
-week is the same page, and nothing in it is written by hand.
+Nothing fetches that file yet. Each time, the page is drawn from it by `pkgs/reading/week.typ`, so
+the same week is the same page. If you had changed `reading.typ` there, yours is kept beside it.
 
 - Rust exercises open from it. TypeScript exercises and what-ifs don't yet, and the page says so.
 - The last page has what each exercise's program does as given: an error's code, what it prints,
   or that it panics. It doesn't say why.
 - A ticket's questions have no answers on it. A file that holds a ticket's answer, or a format the
-  page doesn't know, draws no page and says which.
+  page doesn't know, opens nothing and says which.
 
 ## Reach it from Windows
 

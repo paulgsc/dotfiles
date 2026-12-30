@@ -21,7 +21,7 @@ runCommand "reading" {
   cat ${./kit.typ} ${./template.typ} > $out/share/reading/template.typ
   cat ${./kit.typ} ${./week.typ} > $out/share/reading/week.typ
   install -Dm444 ${./note.vim} $out/share/reading/note.vim
-  install -Dm444 ${./practice.typ} $out/share/reading/practice.typ
+  cat ${./kit.typ} ${./practice.typ} > $out/share/reading/practice.typ
   # tmux comes last on the PATH: the client has to match the server already running.
   makeWrapper ${lib.getExe python3} $out/bin/reading \
     --add-flags "-I -B $out/share/reading/reading.py" \

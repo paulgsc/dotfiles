@@ -1,5 +1,4 @@
 // A week of Rust Rounds, drawn from week.json beside this file: the same page for the same file.
-// The week's words are data here, so nothing in them can act as Typst.
 #let week = json("week.json")
 #assert(
   week.at("schema", default: "") == "some-ui.rust-desk-week/1",
@@ -36,7 +35,10 @@
   if it.kind == "whatIf" [
     Its command ended with status #it.ran.status. The end of what it printed:
     #program(it.ran.tail, none)
-  ] else if it.expect.outcome == "compile-error" [It doesn't compile: the error is #raw(it.expect.code).] else if it.expect.outcome == "prints" [
+  ] else if it.expect.outcome == "compile-error" {
+    let code = it.expect.at("code", default: none)
+    if code == none [It doesn't compile, and the compiler gives the error no code.] else [It doesn't compile: the error is #raw(code).]
+  } else if it.expect.outcome == "prints" [
     It compiles, runs and prints:
     #program(it.expect.stdout, none)
   ] else if it.expect.outcome == "panics" [It compiles, and panics when it runs.] else if it.expect.outcome == "throws" [
