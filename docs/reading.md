@@ -129,9 +129,10 @@ what you typed. That is worked out from a log in `~/.local/share/rr/log`, which 
 each run's exit status and a hash of the file, and stays on this machine.
 
 Every five minutes, `reading-send` (a user timer) tells home of work that is over, eleven minutes
-after the last thing you did there. What home hasn't
-answered that it has stays here and goes again. If it can't be told, opening a reading says how
-much waits and why, and `journalctl --user -u reading-send` has each try.
+after the last thing you did there. What home hasn't answered that it has stays here and goes
+again. If it can't be told, opening a reading says how much waits and why, and
+`journalctl --user -u reading-send` has each try. Work begun while this machine's clock was
+ahead waits until that time has come, and keeps the time as it was written.
 
 ## Reach it from Windows
 

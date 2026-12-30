@@ -166,8 +166,16 @@ def fetch_week(week, folder, draws):
 
 
 def log_of(name):
-    """An exercise's log, or None for one that isn't of a week."""
+    """An exercise's log, or None for one that isn't of a week.
+
+    A week, a ticket and a number name one program for good: home takes a newer revision of a
+    week only if it leaves every ticket already there as it was.
+    """
     return LOGS / f"{name}.log" if EXERCISE.fullmatch(name) else None
+
+
+def clock():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def boot():
@@ -183,11 +191,10 @@ def opened(name, program):
     log = log_of(name)
     if log:
         log.parent.mkdir(parents=True, exist_ok=True)
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         with open(log, "a+b") as file:
             if file.seek(0, os.SEEK_END) and file.seek(-1, os.SEEK_END) >= 0 and file.read() != b"\n":
                 file.write(CUT.encode())
-            file.write(f"{now} {boot()} {uptime()} open {hashlib.sha256(program.encode()).hexdigest()}\n".encode())
+            file.write(f"{clock()} {boot()} {uptime()} open {hashlib.sha256(program.encode()).hexdigest()}\n".encode())
 
 
 @dataclasses.dataclass
@@ -295,7 +302,8 @@ def send():
                 continue
             status, _, _ = ask("POST", "/rust-desk/stretches", body)
             if status not in (200, 201):  # the others still go
-                refused = Problem(f"home refused work on {body['week']} {body['ticket']}, exercise {body['exercise']} ({status})")
+                why = "it began ahead of the clock, and goes once that time has come" if body["at"] > clock() else status
+                refused = Problem(f"home refused work on {body['week']} {body['ticket']}, exercise {body['exercise']} ({why})")
                 continue
             try:
                 with open(sent, "a") as file:

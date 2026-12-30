@@ -482,6 +482,9 @@ before=$(told); echo up >"$T/home-is/mode"; send && ok "and with home back, it g
 send; same "once" $((before + 1)) "$(told)"
 same "with these facts and no others" '"week": "2026-w47", "ticket": "TB-101", "exercise": 1, "at": "2026-11-17T10:00:00.000Z", "seconds": 10, "runs": 2, "done": true}' "$(grep POST.*stretches "$T/home-is/asked" | tail -1 | sed 's/.*{"id": "[0-9a-f-]*", //')"
 same "under the same id each time" 1 "$(grep POST.*stretches "$T/home-is/asked" | grep -o '"id": "[^"]*"' | sort -u | wc -l)"
+ahead=${log/TB-101-1/TB-103-1}; printf '%s\n' "$(date -u -d '+3 days' +%Y-%m-%dT%H:%M:%S.000Z) ahead 50.00 run $sha main.rs" >"$ahead"
+echo refuses >"$T/home-is/mode"; send && fail "a refusal passed" || has "work begun ahead of the clock is said to be" "TB-103, exercise 1 (it began ahead of the clock, and goes once that time has come)" "$(cat "$T/said")"
+rm "$ahead"; echo up >"$T/home-is/mode"; send
 other=${log/TB-101-1/TB-101-2}; sed 's/earlier/other/' "$log" | grep other >"$other"; mkdir "${other%.log}.sent"
 printf '%s\n' "2026-11-18T10:00:00.000Z later 50.00 run $sha main.rs" >"${log/TB-101-1/TB-102-1}"
 before=$(told); send && fail "a file here that can't be read passed" || has "what can't be read here is said" "couldn't read what was worked on 2026-w47-TB-101-2" "$(cat "$T/said")"
