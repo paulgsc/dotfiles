@@ -16,6 +16,7 @@ runCommand "reading" {
   meta.mainProgram = "reading";
 } ''
   install -Dm444 ${./reading.py} $out/share/reading/reading.py
+  install -Dm444 ${./desk.py} $out/share/reading/desk.py
   mkdir -p $out/share/reading
   # A page is one file on its own, so each starts with the links' definitions.
   cat ${./kit.typ} ${./template.typ} > $out/share/reading/template.typ

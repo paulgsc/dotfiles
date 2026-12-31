@@ -3,6 +3,8 @@
 #   reading          list my readings
 #   reading NAME     open one, or make it from template.typ
 #   reading practice seven steps to learn the note keys
+#   reading week     this week of Rust Rounds, from home
+#   reading pair     lets this machine ask home for weeks, and tell it what was worked
 #   reading stop     close everything it started, and nothing else
 #
 # Every tmux pane it opens carries the pane option @reading, and only those are ever
@@ -14,6 +16,9 @@ import shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from typing import assert_never
 from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))  # -I leaves it out
+import desk
 
 HOME = pathlib.Path.home()
 READINGS = HOME / "readings"
@@ -52,7 +57,7 @@ REPOS = ("some-ui", "server")
 PAGE = int(os.environ.get("READING_PAGE_PORT", "3143"))
 OPENER = int(os.environ.get("READING_OPENER_PORT", "3142"))
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-USAGE = "usage: reading [NAME | stop]"
+USAGE = "usage: reading [NAME | week | pair | stop]"
 
 
 class Trouble(Exception):
@@ -185,6 +190,40 @@ def list_all():
         print("No readings yet. `reading NAME` makes one.")
 
 
+def from_home(name):
+    """The week's name, its file brought from home where that can be done. A week that is here opens without."""
+    try:
+        if name == "week":
+            here = [each for each in names() if desk.WEEK.fullmatch(each)]
+            try:
+                newest = desk.newest_week()
+                if not newest:
+                    raise desk.Problem("home has no week yet")
+                name = newest
+            except desk.Problem:
+                if not here:
+                    raise
+                name = here[-1]
+        desk.fetch_week(name, READINGS / name, try_drawing)
+    except (Trouble, desk.Problem, OSError, ValueError) as problem:  # home's answer, this disk, or an odd tag here
+        here = [READINGS / name / file for file in ("reading.typ", "week.json")]
+        if name == "week":
+            raise Trouble(f"there is no week on this machine, and {problem}") from None
+        if not any(each.exists() for each in here):
+            raise Trouble(f"the week {name} isn't on this machine, and {problem}") from None
+        print(f"Opened as it is here: {problem}")
+    return name
+
+
+def try_drawing(week):
+    """Raises Trouble for a week's file this version can't draw, before it takes the place of one it can."""
+    with tempfile.TemporaryDirectory(prefix="reading-") as folder:
+        page = pathlib.Path(folder) / "reading.typ"
+        page.write_bytes(WEEK.read_bytes())
+        (page.parent / "week.json").write_bytes(week)
+        draw(page)
+
+
 def draw_week(source):
     """The week's page as this version draws it. One that was changed by hand is kept beside it."""
     if source.read_bytes() != WEEK.read_bytes():
@@ -192,6 +231,10 @@ def draw_week(source):
         source.rename(kept)
         source.write_bytes(WEEK.read_bytes())
         print(f"Drawn afresh. The page as it was: ~/{kept.relative_to(HOME)}")
+    draw(source)
+
+
+def draw(source):
     ran = subprocess.run(["typst", "query", str(source), "<exercise>"], capture_output=True, text=True)
     if ran.returncode:
         why = re.search(r"^error: (?:assertion failed: |panicked with: )?(.*)", ran.stderr, re.M)
@@ -209,11 +252,13 @@ def open_one(name):
     session = tmux("display-message", "-p", *(["-t", pane] if pane else []), "#{session_id}")
     if pane in our_panes():
         raise Trouble("this window belongs to an open reading. Run it from another one")
+    if name == "week" or desk.WEEK.fullmatch(name):
+        name = from_home(name)
     stop()
     wait_free()
 
     source = READINGS / name / "reading.typ"
-    week_name = re.fullmatch("[0-9]{4}-w[0-9]{2}", name)
+    week_name = desk.WEEK.fullmatch(name)
     week = week_name and (source.parent / "week.json").exists()
     if not source.exists():
         if week_name and not week:
@@ -248,6 +293,8 @@ def open_one(name):
     for swap in notes_left():
         print(f"A window died with unsaved changes to your notes. To get them back: vim -r ~/{swap.relative_to(HOME)}")
         print("Then save with :w, and delete that file.")
+    if late := desk.unsent():
+        print(late)
     print(f"Vim is in window {tmux('display-message', '-p', '-t', vim, '#{window_index}')}. The page:")
     print(f"http://localhost:{PAGE}/")
 
@@ -440,6 +487,22 @@ def desk_folder(name):
     return folder
 
 
+def noted(reading, which, program):
+    """Has the runs of a week's exercise noted, for home to be told how long it was worked on."""
+    log = desk.log_of(f"{reading}-{which}")
+    if not log or not (READINGS / reading / "week.json").exists():
+        return ()
+    try:
+        desk.opened(f"{reading}-{which}", program)
+    except OSError as error:  # the exercise matters more
+        say = f"this work won't be counted: {error.strerror}"
+        print(say, flush=True)
+        # On screen too, over the status line of the window that is about to open.
+        tmux("display-message", "-d", "15000", say)
+        return ()
+    return (f"SCRATCH_LOG={log}",)
+
+
 def show_exercise(click, exercise, session, tag):
     """Its scratchpad, in a window of its own: the one it has, or a new one on its kept folder."""
     global newest
@@ -479,7 +542,7 @@ def show_exercise(click, exercise, session, tag):
                         pass
             except (OSError, shutil.Error) as error:
                 raise Trouble(f"couldn't make the exercise's folder: {error}") from None
-            pane = new_pane(session, which, tag, ["/bin/sh", "-c", HELD_OPEN, "sh", str(folder), *SCRATCH], front=True)
+            pane = new_pane(session, which, tag, ["/bin/sh", "-c", HELD_OPEN, "sh", str(folder), *SCRATCH], noted(tag, which, program), front=True)
             tmux("set-option", "-p", "-t", pane, "@reading-exercise", which)
         newest = click
     return 200, ""
@@ -604,6 +667,12 @@ def serve(name, session):
 def main(args):
     if args[:1] == ["_serve"] and len(args) == 3:
         return serve(*args[1:])
+    if args in (["pair"], ["week"]) and (READINGS / args[0] / "reading.typ").exists():
+        raise Trouble(f"`reading {args[0]}` is a command. Give your reading of that name another: mv ~/readings/{args[0]} ~/readings/NAME")
+    if args == ["_send"]:
+        return desk.send() if desk.TOKEN.exists() else None
+    if args == ["pair"]:
+        return print(desk.pair())
     if args and args[0] in ("-h", "--help"):
         return print(USAGE)
     if len(args) > 1 or (args and args[0].startswith("-")):
@@ -625,7 +694,7 @@ def main(args):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except Trouble as trouble:
+    except (Trouble, desk.Problem) as trouble:
         sys.exit(f"reading: {trouble}")
     except KeyboardInterrupt:
         sys.exit(130)

@@ -96,7 +96,7 @@
   ..week.sla.map(row => (raw(row.id), say(row.what), say(row.target))).flatten(),
 )
 
-The tickets' questions have no answers on this page. What each exercise's program does as given is on the #link(<key>)[last page].
+The tickets' questions have no answers on this page. The exercises' answer key is the #link(<key>)[last page].
 
 #for ticket in week.tickets {
   // Home leaves these out. If one ever arrives, no page is drawn.
@@ -139,9 +139,9 @@ The tickets' questions have no answers on this page. What each exercise's progra
 }
 
 #pagebreak()
-= What each exercise does as given <key>
+= Answer key <key>
 
-Guess first, then run it, then look here. This says what happens, not why.
+What each exercise's program does as given. Guess first, then run it, then look here. This says what happens, not why.
 
 #for ticket in week.tickets {
   for (i, it) in ticket.academy.enumerate() {

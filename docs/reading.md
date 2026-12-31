@@ -12,6 +12,8 @@ On the server, inside tmux:
 | --- | --- |
 | `reading` | lists your readings |
 | `reading NAME` | opens `~/readings/NAME/reading.typ`, or makes it from a template first |
+| `reading week` | opens the newest week of Rust Rounds, from home |
+| `reading pair` | pairs this machine with home, once |
 | `reading practice` | seven steps, about five minutes, to learn the note keys below |
 | `reading stop` | closes everything it opened, and nothing else |
 
@@ -90,15 +92,47 @@ A reading made before exercises existed doesn't have `#exercise`: copy its defin
 
 ## Rust Rounds' week
 
-`reading 2027-w01` opens that week as a page, when `~/readings/2027-w01/week.json` is there.
-Nothing fetches that file yet. Each time, the page is drawn from it by `pkgs/reading/week.typ`, so
-the same week is the same page. If you had changed `reading.typ` there, yours is kept beside it.
+`reading week` opens the newest week home has, and `reading 2027-w01` that one. Each time, the
+week is brought from home if home's is newer, as `week.json` beside the page, and the page is
+drawn from it by `pkgs/reading/week.typ`, so the same week is the same page. If you had changed
+`reading.typ` there, yours is kept beside it. With home away, a week that is here opens as it is,
+and it says so.
 
 - Rust exercises open from it. TypeScript exercises and what-ifs don't yet, and the page says so.
-- The last page has what each exercise's program does as given: an error's code, what it prints,
+- The last page is the answer key, what each exercise's program does as given: an error's code, what it prints,
   or that it panics. It doesn't say why.
 - A ticket's questions have no answers on it. A file that holds a ticket's answer, or a format the
   page doesn't know, opens nothing and says which. A reading that was open is closed by then.
+
+### Pair this machine with home
+
+Once: `reading pair`, then type the code a computer signed in to the app shows when you ask it
+to pair your desk. The code isn't shown as you type. It lasts as a phone's pairing does, longer
+each day it is used, and is ended from the app.
+
+What home gives is a token, kept in `~/.local/state/reading/desk-token`, which only you can read.
+It opens your weeks to read and lets work be added, and nothing else at home. An exercise's
+program runs as you, so it could read that file. If you ever run one you shouldn't have, end the
+pairing in the app and pair again.
+
+### What is counted
+
+Working an exercise of a week is counted by itself: from opening it to its last run, leaving out
+any pause longer than ten minutes. The time after the last run isn't counted, and neither is
+reading the page, which can't be seen. An exercise is done once a program changed from the page's
+compiles, runs and exits 0. A run still going ten minutes after the last thing you did there
+comes too late to say so. Opening an exercise runs it by itself, which isn't counted while its
+file is unchanged.
+
+Home is told which exercise, when, for how long, how many runs, and whether it was done. Never
+what you typed. That is worked out from a log in `~/.local/share/rr/log`, which holds the times,
+each run's exit status and a hash of the file, and stays on this machine.
+
+Every five minutes, `reading-send` (a user timer) tells home of work that is over, eleven minutes
+after the last thing you did there. What home hasn't answered that it has stays here and goes
+again. If it can't be told, opening a reading says how much waits and why, and
+`journalctl --user -u reading-send` has each try. Work begun while this machine's clock was
+ahead waits until that time has come, and keeps the time as it was written.
 
 ## Reach it from Windows
 
