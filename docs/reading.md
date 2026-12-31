@@ -36,12 +36,13 @@ The first saves the page, the second opens it. `get` is safe to run again, and w
 
 - **The first write wins.** The page is saved only when `~/readings/NAME/reading.typ` isn't there,
   whole or not at all, also when two run at once. It says `Saved`, or `Already there, and nothing
-  changed`. To take another version, remove or rename yours first.
+  changed`. To have another version too, get it under another name.
 - **Only from `dotfiles`, `server` and `some-ui`** of this account, at a full commit that is on the
   main branch. GitHub hands out a fork's commits under the same address, so those are refused.
 - **It runs and opens nothing.** Exercises on the page still run as you once you click them.
 - The version's commits go into the checkout at `~/dev/<repository>`, or, for `dotfiles`, into
   `~/dev/server`, where the page's links look for them. No branch moves and no file there changes.
+  Git may clear them away weeks later: opening the page brings back the ones it links to.
 - When it fails, nothing was saved, and it says what to do.
 
 `get`, `week`, `pair`, `stop` and `practice` can't be names to save under, nor can a week's. If you

@@ -270,48 +270,65 @@ def get(name, asked):
     if not source or source[1] not in SOURCES:
         raise Trouble(f"a page is named REPOSITORY@COMMIT:PATH, with one of {', '.join(SOURCES)}, all 40 digits of the commit, and a path to a .typ file. Nothing was saved")
     repo, commit, path = source.groups()
-    store = SOURCES[repo]
     page = READINGS / name / "reading.typ"
     shown = f"~/{page.relative_to(HOME)}"
-    saved = False
     if not os.path.lexists(page):
-        text = bring(repo, commit, path, store)
+        text = bring(repo, commit, path)
         try:
             saved = desk.write(page, text, 0o644, over=False)
         except OSError as error:
-            raise Trouble(f"couldn't save {shown}: {error.strerror}") from None
-    else:  # its links may need that version again
-        text = None if fetch_missing(repo, [commit], store) else blob(store, commit, path)
-    if saved:
-        print(f"Saved: {shown}")
-    else:
-        print(f"Already there, and nothing changed: {shown}")
-        here = page.read_bytes() if page.is_file() else None
-        if here == blank(name):
-            print("It is the blank page `reading` starts one from. To have this one instead, remove it, then run the same command again:")
-            print(f"  rm {shown}")
-        elif text is None:
-            print("The version you asked for couldn't be read, so links to it may not open.")
-        elif here != text:
-            print("It isn't the same as the version you asked for.")
+            raise Trouble(f"couldn't save {shown} ({error.strerror}), so nothing was saved. ~/readings/{name} has to be a folder you can write in, on a disk with room") from None
+        if saved:
+            print(f"Saved: {shown}\nTo open it, inside tmux: reading {name}")
+            return
+    print(f"Already there, and nothing changed: {shown}")
+    try:
+        here = page.read_bytes()
+    except OSError as error:
+        print(f"It can't be opened, though ({error.strerror}). Look at what it is, or get this page under another name.")
+        return
+    if here == blank(name):
+        print("It is the blank page `reading` starts one from. To have this one instead, remove it, then run the same command again:")
+        print(f"  rm {shown}")
+    elif here != kept_version(repo, commit, path):
+        print("It may not be the version you asked for. To have that one too, get it under another name.")
     print(f"To open it, inside tmux: reading {name}")
 
 
-def bring(repo, commit, path, store):
+def kept_version(repo, commit, path):
+    """The page at that version if it is on this machine already, or None."""
+    try:
+        return blob(SOURCES[repo], commit, path) if have(SOURCES[repo], commit) else None
+    except Trouble:
+        return None
+
+
+def bring(repo, commit, path):
     """The page's bytes. GitHub gives out a fork's commits under my name too, so only what is on the main branch counts."""
-    if git(store, "rev-parse", "--git-dir").returncode:
-        raise Trouble(f"versions of {repo} are kept in ~/dev/{store}, which isn't a checkout. Nothing was saved")
+    store = SOURCES[repo]
+    if not (HOME / "dev" / store / ".git").exists():
+        raise Trouble(f"~/dev/{store} isn't a checkout, and versions of {repo} are kept there. Nothing was saved. To make it: git clone {address(store)} ~/dev/{store}")
     main = git(store, "ls-remote", address(repo), "HEAD", timeout=30).stdout.decode()[:40]
     if not re.fullmatch("[0-9a-f]{40}", main):
         raise Trouble("couldn't reach GitHub, so nothing was saved. Run the same command again once it can be reached")
-    if fetch_missing(repo, [main, commit], store):
-        raise Trouble(f"couldn't get that version of {repo}, so nothing was saved. Check that the command was copied whole, then run it again")
+    if fetch_missing(store, [main, commit], [repo]):
+        raise Trouble(f"couldn't get that version of {repo}, so nothing was saved. Run the same command again. If it still fails, check that it was copied whole")
     if git(store, "merge-base", "--is-ancestor", commit, main).returncode:
-        raise Trouble(f"that version isn't on the main branch of {repo}, so nothing was saved")
+        if repo == store and git(store, "rev-parse", "--is-shallow-repository").stdout == b"true\n":
+            raise Trouble(f"~/dev/{store} holds only part of its history, so that version couldn't be checked, and nothing was saved. To bring the rest: git -C ~/dev/{store} fetch --unshallow")
+        raise Trouble(f"that version isn't on the main branch of {repo}, so nothing was saved. Ask for the commit it was merged as")
     text = blob(store, commit, path)
     if text is None:
-        raise Trouble(f"{repo} has no file {path} at that version, so nothing was saved")
+        raise Trouble(f"{repo} has no file {path} at that version, so nothing was saved. Check the path")
     return text
+
+
+def begin(source, page):
+    """A new reading's page, unless one came meanwhile: a `reading get` may have just saved it."""
+    if desk.write(source, page, 0o644, over=False):
+        print(f"New reading: ~/{source.relative_to(HOME)}")
+    elif not source.exists():
+        raise Trouble(f"~/{source.relative_to(HOME)} is a link to nothing. Remove it, or make what it points to")
 
 
 def open_one(name):
@@ -333,9 +350,7 @@ def open_one(name):
     if not source.exists():
         if week_name and not week:
             raise Trouble(f"the week {name} isn't on this machine")
-        page = WEEK.read_bytes() if week else PRACTICE.read_bytes() if name == "practice" else blank(name)
-        if desk.write(source, page, 0o644, over=False):  # a `reading get` may have just saved it
-            print(f"New reading: ~/{source.relative_to(HOME)}")
+        begin(source, WEEK.read_bytes() if week else PRACTICE.read_bytes() if name == "practice" else blank(name))
 
     if week:
         draw_week(source)
@@ -373,8 +388,8 @@ def open_one(name):
 
 def git(repo, *args, timeout=60):
     quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    # No housekeeping: these are my working checkouts, and a click only reads them.
-    argv = ["git", "-C", str(HOME / "dev" / repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
+    # No housekeeping and no hooks: these are my working checkouts, and a click only reads them.
+    argv = ["git", "-C", str(HOME / "dev" / repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=/dev/null", *args]
     try:
         return subprocess.run(argv, capture_output=True, timeout=timeout, env=quiet)
     except subprocess.TimeoutExpired:
@@ -390,34 +405,41 @@ def address(repo):
     return f"https://github.com/paulgsc/{repo}.git"
 
 
-def fetch(repo, commits, until, store):
-    """Into the checkout `store`. No branch or tag moves."""
+def fetch(store, repo, commits, until):
+    """From repo into the checkout `store`. No branch or tag moves."""
     git(store, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", address(repo), *commits, timeout=max(1, until - time.monotonic()))
 
 
-def fetch_missing(repo, commits, store=None):
-    """The commits that still aren't here after trying for half a minute."""
-    store = store or repo
+def fetch_missing(store, commits, repos=None):
+    """The commits that still aren't in the checkout after trying for half a minute.
+
+    From every repository whose versions are kept there, unless told which: nothing holds
+    dotfiles' versions in server's checkout, so git may clear them away and they come again.
+    """
     until = time.monotonic() + 30
     missing = [commit for commit in commits if not have(store, commit)]
-    if missing:
-        fetch(repo, missing, until, store)  # all or nothing, so then one by one
-        missing = [commit for commit in missing if not have(store, commit)]
-        for commit in missing if len(commits) > 1 else ():
-            if time.monotonic() < until:
-                fetch(repo, [commit], until, store)
-        missing = [commit for commit in missing if not have(store, commit)]
-    return [f"{repo} {commit[:10]}" for commit in missing]
+    for repo in repos or [each for each, kept_in in SOURCES.items() if kept_in == store]:
+        if missing:
+            several = len(missing) > 1
+            fetch(store, repo, missing, until)  # all or nothing, so then one by one
+            missing = [commit for commit in missing if not have(store, commit)]
+            for commit in missing if several else ():
+                if time.monotonic() < until:
+                    fetch(store, repo, [commit], until)
+            missing = [commit for commit in missing if not have(store, commit)]
+    return [f"{store} {commit[:10]}" for commit in missing]
 
 
 def blob(store, commit, path):
-    """An ordinary file's bytes at a version, or None: not a folder, submodule or symlink."""
+    """An ordinary file's bytes at a version, or None if it has none there: a folder, submodule or symlink isn't one."""
     # One row, "mode type id<tab>path".
-    row = git(store, "ls-tree", "-z", commit, "--", path).stdout.decode(errors="replace")
-    if not re.fullmatch(r"100\d+ blob [0-9a-f]+\t" + re.escape(path) + "\0", row):
+    row = git(store, "ls-tree", "-z", commit, "--", path)
+    if row.returncode == 0 and not re.fullmatch(r"100\d+ blob [0-9a-f]+\t" + re.escape(path) + "\0", row.stdout.decode(errors="replace")):
         return None
     found = git(store, "cat-file", "blob", f"{commit}:{path}")
-    return None if found.returncode else found.stdout
+    if row.returncode or found.returncode:
+        raise Trouble(f"couldn't read {path} from ~/dev/{store}")
+    return found.stdout
 
 
 def linked_commits(source):

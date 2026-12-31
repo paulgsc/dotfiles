@@ -265,11 +265,14 @@ same "no branch, file or FETCH_HEAD of the checkout moved" "$before" "$(state)"
 git -C "$HOME/dev/server" cat-file -e "$v1" && ok "the version is there for its links" || fail "version not kept"
 get p "dotfiles@$v1:readings/p.typ"; same "again, it changes nothing and says so" "0 Already there, and nothing changed: ~/readings/p/reading.typ" "$rc $(head -1 "$T/said")"
 hasnt "with no difference to tell of" "same as" "$(cat "$T/said")"
+(cd "$far" && page_of three >readings/p.typ && git commit -qam three); v3=$(git -C "$far" rev-parse HEAD)
 echo mine >>"$got"; sum=$(sha256sum <"$got")
-get p "dotfiles@$v2:readings/p.typ"; same "a page I changed stays, also when another version is asked for" "0 $sum" "$rc $(sha256sum <"$got")"
-has "and that is said" "It isn't the same as the version you asked for" "$(cat "$T/said")"
-git -C "$HOME/dev/server" cat-file -e "$v2" && ok "that version is brought for links" || fail "v2 not here"
+for v in $v2 $v3; do get p "dotfiles@$v:readings/p.typ"; same "a page I changed stays, also when another version is asked for" "0 $sum" "$rc $(sha256sum <"$got")"; done
+has "and that is said" "It may not be the version you asked for" "$(cat "$T/said")"
 mv "$far" "$far.away"; get p "dotfiles@$v1:readings/p.typ"; same "one that is here needs no network" "0 $sum" "$rc $(sha256sum <"$got")"; mv "$far.away" "$far"
+git -C "$HOME/dev/server" gc -q --prune=now; ! git -C "$HOME/dev/server" cat-file -e "$v1" 2>/dev/null && ok "git may clear those versions away" || fail "test setup: gc"
+echo "#code(\"server\", \"$v1\", \"readings/p.typ\", 1)" >"$T/link"; say linked; say stop; cat "$T/link" >>"$HOME/readings/linked/reading.typ"; say linked
+hasnt "then opening a page that links to one" "server ${v1:0:10}" "$(cat "$T/said")"; git -C "$HOME/dev/server" cat-file -e "$v1" && ok "brings it again" || fail "not brought again"; say stop
 for sh in bash zsh; do
   if ! command -v $sh >/dev/null; then echo "skip  no $sh here"; continue; fi
   for n in 1 2; do $sh -c "$reading get by-$sh dotfiles@$v1:readings/p.typ" >"$T/said" 2>&1 || fail "$sh, time $n"; done
@@ -279,9 +282,31 @@ for n in 1 2 3 4 5 6 7 8; do v=$v1; [ $((n % 2)) = 0 ] || v=$v2; "$reading" get 
 same "of eight at once, one saves" "1 7" "$(cat "$T"/race.* | grep -c ^Saved) $(cat "$T"/race.* | grep -c '^Already there')"
 winner=$(grep -l ^Saved "$T"/race.*); v=one; [ $((${winner##*.} % 2)) = 0 ] || v=two
 same "and its page is the one there, whole and alone" "$(page_of $v | sha256sum) reading.typ" "$(sha256sum <"$HOME/readings/race/reading.typ") $(ls -A "$HOME/readings/race")"
+python3 -I -B - "$(dirname "$(grep -oE '/nix/store/[^ "]+/reading\.py' "$reading" | head -1)")" >"$T/said" 2>&1 <<'PY' && ok "a page that comes while one is fetched, or a new one is made, is never written over" || fail "a page was written over"
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import reading
+page = reading.READINGS / "during" / "reading.typ"
+def meanwhile(*_):
+    page.parent.mkdir(parents=True)
+    page.write_text("first")
+    return b"second"
+reading.bring = meanwhile
+reading.get("during", "dotfiles@" + "a" * 40 + ":p.typ")
+assert page.read_text() == "first"
+reading.begin(page, b"second")
+assert page.read_text() == "first"
+PY
+has "and get says it was there" "Already there" "$(cat "$T/said")"
 say blank; say stop; get blank "dotfiles@$v1:readings/p.typ"; has "over a blank page nobody touched, it says how to have this one" "rm ~/readings/blank/reading.typ" "$(cat "$T/said")"
 grep -q "$v1" "$HOME/readings/blank/reading.typ" && fail "overwritten" || ok "and leaves it"
 rm "$HOME/readings/blank/reading.typ"; ln -s nowhere "$HOME/readings/blank/reading.typ"; get blank "dotfiles@$v1:readings/p.typ"; same "a link to nowhere is theirs too" "0 nowhere" "$rc $(readlink "$HOME/readings/blank/reading.typ")"
+has "and is said not to open" "can't be opened" "$(cat "$T/said")"
+say blank; same "nor does opening it" 1 "$(cat "$T/done")"; has "which says why" "is a link to nothing" "$(cat "$T/said")"
+echo x >"$HOME/readings/file"; get file "dotfiles@$v1:readings/p.typ"; same "a file where the folder goes stops it" "1 x" "$rc $(cat "$HOME/readings/file")"; has "with what to do" "has to be a folder" "$(cat "$T/said")"; rm "$HOME/readings/file"
+mv "$HOME/dev/server" "$HOME/dev/away"; get no "dotfiles@$v1:readings/p.typ"; same "with no checkout to keep versions in, it fails" 1 $rc; has "and gives the command that makes one" "git clone https://github.com/paulgsc/server.git ~/dev/server" "$(cat "$T/said")"
+git clone -q --depth 1 "file://$T/far/server.git" "$HOME/dev/server"; get no "server@$(git -C "$T/far/server.git" rev-parse HEAD~1):src/a.typ"; has "a checkout with half its history is said" "fetch --unshallow" "$(cat "$T/said")"
+rm -rf "$HOME/dev/server"; mv "$HOME/dev/away" "$HOME/dev/server"
 refused() { get "$2" "$3"; [ $rc = 1 ] && [ ! -e "$HOME/readings/no" ] && ok "refused: $1" || fail "not refused: $1"; }
 refused "a commit that is only a fork's" no "dotfiles@$theirs:readings/p.typ"; has "as not on the main branch" "isn't on the main branch of dotfiles" "$(cat "$T/said")"
 refused "a version that isn't there" no "dotfiles@$(printf '0%.0s' {1..40}):readings/p.typ"
@@ -293,7 +318,7 @@ for name in get week pair stop practice 2027-w01 ../no notes.md drafts -x; do ge
 say get; has "alone, it says how it is used" "get NAME REPOSITORY@COMMIT:PATH" "$(cat "$T/said")"
 mkdir "$HOME/readings/get"; echo "= Mine" >"$HOME/readings/get/reading.typ"; say get; has "a reading of mine named get is said, not hidden" "mv ~/readings/get ~/readings/NAME" "$(cat "$T/said")"
 say p; same "what was saved opens" "0 $page/" "$(cat "$T/done") $(tail -1 "$T/said")"; say stop
-rm -r "$HOME"/readings/{p,by-*,race,blank,get}
+rm -r "$HOME"/readings/{p,by-*,race,blank,get,linked,during}
 
 tmux new-window -d -t mine: -n squatter "exec python3 -m http.server --bind 127.0.0.1 $READING_PAGE_PORT 2>/dev/null || exec nc -l 127.0.0.1 $READING_PAGE_PORT"; sleep 1.5
 if ! (exec 8<>"/dev/tcp/127.0.0.1/$READING_PAGE_PORT") 2>/dev/null; then echo "skip  no python3 or nc to hold the port"; else
