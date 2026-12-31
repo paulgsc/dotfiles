@@ -38,10 +38,14 @@ opens in another. An empty note window, and a shell opened inside Vim with `:ter
 | `:NotesCopy` | puts the notes you haven't copied yet on the Windows clipboard. `:NotesCopy!` takes all of them |
 | `za` | folds the block that opens on this line, and unfolds it (any file in Vim, not only here) |
 
-Notes are in `~/readings/notes.md`. Neither they nor the readings are in this repository. If a
-note's window dies before `:x`, the next code window you open puts what you had typed among the
-notes. If a window dies while you're editing `:Notes` itself, the next `reading NAME` says how
-to get that text back.
+Notes are in `~/readings/notes.md`, and are never in this repository. Nor are your readings,
+but for one written here, `readings/desk.typ`: what the desk program would run on this machine.
+Nothing installs it. Its links to this repository need these commits in `~/dev/server`, so
+copying the file alone isn't enough: the line that brings it fetches them there.
+
+If a note's window dies before `:x`, the next code window you open puts what you had typed
+among the notes. If a window dies while you're editing `:Notes` itself, the next `reading NAME`
+says how to get that text back.
 
 ## In an exercise's window
 
