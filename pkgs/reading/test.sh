@@ -242,6 +242,88 @@ same "with its two links to code" 2 "$(typst query "$HOME/readings/practice/read
 say stop; same "and closes" "shell theirs" "$(windows)"
 for name in ../x notes.md drafts a/b '-x' "'a b'" "'#{pid}'"; do say "$name"; same "$name is not a name" 1 "$(cat "$T/done")"; done
 same "refused names make nothing" "first practice second-one" "$(made)"
+
+# `reading get`: one page from GitHub, saved once, by a command that may be pasted again.
+far=$T/far/dotfiles.git; git init -q "$far"
+page_of() { printf '#link("http://localhost:3142/open?key=k&repo=server&at=%s&file=src/a.ts&line=3")[a]\n= %s\n' "$(printf 'a%.0s' {1..40})" "$1"; }
+(cd "$far" && mkdir readings && page_of one >readings/p.typ && ln -s p.typ readings/link.typ && echo no >readings/p.txt && git add . && git commit -qm one)
+v1=$(git -C "$far" rev-parse HEAD)
+(cd "$far" && page_of two >readings/p.typ && git commit -qam two); v2=$(git -C "$far" rev-parse HEAD)
+(cd "$far" && git checkout -q -b fork && page_of theirs >readings/p.typ && git commit -qam theirs); theirs=$(git -C "$far" rev-parse HEAD)
+git -C "$far" checkout -q main
+state() { git -C "$HOME/dev/server" show-ref; git -C "$HOME/dev/server" status --short; ls -A "$HOME/dev/server/.git"; cat "$HOME/dev/server/.git/FETCH_HEAD" 2>/dev/null || true; }
+get() { rc=0; (unset TMUX TMUX_PANE; "$reading" get "$@") >"$T/said" 2>&1 || rc=$?; }
+printf '#!/bin/sh\ntouch "%s/hooked"\n' "$T" >"$HOME/dev/server/.git/hooks/reference-transaction"; chmod +x "$HOME/dev/server/.git/hooks/reference-transaction"
+before=$(state); panes=$(windows)
+mv "$far" "$far.away"; get p "dotfiles@$v1:readings/p.typ"; same "with GitHub away, get fails" 1 $rc
+has "and says so, and what to do" "couldn't reach GitHub, so nothing was saved. Run the same command again" "$(cat "$T/said")"; mv "$far.away" "$far"
+get p "dotfiles@$v1:readings/p.typ"; same "get saves a page, outside tmux" "0 Saved: ~/readings/p/reading.typ" "$rc $(head -1 "$T/said")"
+got=$HOME/readings/p/reading.typ
+same "it is the version's own bytes" "$(page_of one | sha256sum)" "$(sha256sum <"$got")"
+has "and names the command that opens it" "reading p" "$(tail -1 "$T/said")"
+same "it opened nothing" "$panes" "$(windows)"
+same "no branch, file or FETCH_HEAD of the checkout moved" "$before" "$(state)"
+[ ! -e "$T/hooked" ] && ok "and no hook of it ran" || fail "a hook ran"; rm "$HOME/dev/server/.git/hooks/reference-transaction"
+git -C "$HOME/dev/server" cat-file -e "$v1" && ok "the version is there for its links" || fail "version not kept"
+get p "dotfiles@$v1:readings/p.typ"; same "again, it changes nothing and says so" "0 Already there, and nothing changed: ~/readings/p/reading.typ" "$rc $(head -1 "$T/said")"
+hasnt "with no difference to tell of" "same as" "$(cat "$T/said")"
+(cd "$far" && page_of three >readings/p.typ && git commit -qam three); v3=$(git -C "$far" rev-parse HEAD)
+echo mine >>"$got"; sum=$(sha256sum <"$got")
+for v in $v2 $v3; do get p "dotfiles@$v:readings/p.typ"; same "a page I changed stays, also when another version is asked for" "0 $sum" "$rc $(sha256sum <"$got")"; done
+has "and that is said" "It may not be the version you asked for" "$(cat "$T/said")"
+mv "$far" "$far.away"; get p "dotfiles@$v1:readings/p.typ"; same "one that is here needs no network" "0 $sum" "$rc $(sha256sum <"$got")"; mv "$far.away" "$far"
+git -C "$HOME/dev/server" gc -q --prune=now; ! git -C "$HOME/dev/server" cat-file -e "$v1" 2>/dev/null && ok "git may clear those versions away" || fail "test setup: gc"
+echo "#code(\"server\", \"$v1\", \"readings/p.typ\", 1)" >"$T/link"; say linked; say stop; cat "$T/link" >>"$HOME/readings/linked/reading.typ"; say linked
+hasnt "then opening a page that links to one" "server ${v1:0:10}" "$(cat "$T/said")"; git -C "$HOME/dev/server" cat-file -e "$v1" && ok "brings it again" || fail "not brought again"; say stop
+for sh in bash zsh; do
+  if ! command -v $sh >/dev/null; then echo "skip  no $sh here"; continue; fi
+  for n in 1 2; do $sh -c "$reading get by-$sh dotfiles@$v1:readings/p.typ" >"$T/said" 2>&1 || fail "$sh, time $n"; done
+  same "typed plain in $sh, twice" "$(page_of one | sha256sum)" "$(sha256sum <"$HOME/readings/by-$sh/reading.typ")"
+done
+for n in 1 2 3 4 5 6 7 8; do v=$v1; [ $((n % 2)) = 0 ] || v=$v2; "$reading" get race "dotfiles@$v:readings/p.typ" >"$T/race.$n" 2>&1 & done; wait $(jobs -p | tail -8) || fail "one of eight at once failed: $(cat "$T"/race.*)"
+same "of eight at once, one saves" "1 7" "$(cat "$T"/race.* | grep -c ^Saved) $(cat "$T"/race.* | grep -c '^Already there')"
+winner=$(grep -l ^Saved "$T"/race.*); v=one; [ $((${winner##*.} % 2)) = 0 ] || v=two
+same "and its page is the one there, whole and alone" "$(page_of $v | sha256sum) reading.typ" "$(sha256sum <"$HOME/readings/race/reading.typ") $(ls -A "$HOME/readings/race")"
+python3 -I -B - "$(dirname "$(grep -oE '/nix/store/[^ "]+/reading\.py' "$reading" | head -1)")" >"$T/said" 2>&1 <<'PY' && ok "a page that comes while one is fetched, or a new one is made, is never written over" || fail "a page was written over"
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import reading
+page = reading.READINGS / "during" / "reading.typ"
+def meanwhile(*_):
+    page.parent.mkdir(parents=True)
+    page.write_text("first")
+    return b"second"
+reading.bring = meanwhile
+reading.get("during", "dotfiles@" + "a" * 40 + ":p.typ")
+assert page.read_text() == "first"
+reading.begin(page, b"second")
+assert page.read_text() == "first"
+PY
+has "and get says it was there" "Already there" "$(cat "$T/said")"
+say blank; say stop; get blank "dotfiles@$v1:readings/p.typ"; has "over a blank page nobody touched, it says how to have this one" "rm ~/readings/blank/reading.typ" "$(cat "$T/said")"
+grep -q "$v1" "$HOME/readings/blank/reading.typ" && fail "overwritten" || ok "and leaves it"
+rm "$HOME/readings/blank/reading.typ"; ln -s nowhere "$HOME/readings/blank/reading.typ"; get blank "dotfiles@$v1:readings/p.typ"; same "a link to nowhere is theirs too" "0 nowhere" "$rc $(readlink "$HOME/readings/blank/reading.typ")"
+has "and is said not to open" "isn't a file that can be read" "$(cat "$T/said")"
+say blank; same "nor does opening it" 1 "$(cat "$T/done")"; has "which says why" "is a link to nothing" "$(cat "$T/said")"
+mkdir "$HOME/readings/pipe"; mkfifo "$HOME/readings/pipe/reading.typ"; rc=0; timeout 20 "$reading" get pipe "dotfiles@$v1:readings/p.typ" >"$T/said" 2>&1 || rc=$?; same "a pipe there isn't waited for" 0 $rc; rm -r "$HOME/readings/pipe"
+echo x >"$HOME/readings/file"; get file "dotfiles@$v1:readings/p.typ"; same "a file where the folder goes stops it" "1 x" "$rc $(cat "$HOME/readings/file")"; has "with what to do" "has to be a folder" "$(cat "$T/said")"; rm "$HOME/readings/file"
+mv "$HOME/dev/server" "$HOME/dev/away"; get no "dotfiles@$v1:readings/p.typ"; same "with no checkout to keep versions in, it fails" 1 $rc; has "and gives the command that makes one" "git clone https://github.com/paulgsc/server.git ~/dev/server" "$(cat "$T/said")"
+git init -q "$HOME/dev"; mkdir "$HOME/dev/server"; get no "dotfiles@$v1:readings/p.typ"; has "a folder inside another repository isn't one" "git can't use ~/dev/server as a checkout" "$(cat "$T/said")"; rm -rf "$HOME/dev/.git" "$HOME/dev/server"
+git clone -q --depth 1 "file://$T/far/server.git" "$HOME/dev/server"; get no "server@$(git -C "$T/far/server.git" rev-parse HEAD~1):src/a.typ"; has "a checkout with half its history is said" "fetch --unshallow" "$(cat "$T/said")"
+rm -rf "$HOME/dev/server"; mv "$HOME/dev/away" "$HOME/dev/server"
+refused() { get "$2" "$3"; [ $rc = 1 ] && [ ! -e "$HOME/readings/no" ] && ok "refused: $1" || fail "not refused: $1"; }
+refused "a commit that is only a fork's" no "dotfiles@$theirs:readings/p.typ"; has "as not on the main branch" "isn't on the main branch of dotfiles" "$(cat "$T/said")"
+refused "a version that isn't there" no "dotfiles@$(printf '0%.0s' {1..40}):readings/p.typ"
+refused "a file that isn't there" no "dotfiles@$v1:readings/q.typ"
+refused "a symlink" no "dotfiles@$v1:readings/link.typ"
+for bad in "scratch@$v1:readings/p.typ" "other/dotfiles@$v1:readings/p.typ" "dotfiles@main:readings/p.typ" "dotfiles@${v1:0:12}:readings/p.typ" "dotfiles@$v1:../p.typ" "dotfiles@$v1:readings/../p.typ" "dotfiles@$v1:/readings/p.typ" "dotfiles@$v1:-p.typ" "dotfiles@$v1:readings/p.txt" "dotfiles@$v1" "https://example.com/p.typ"; do refused "$bad" no "$bad"; done
+for name in get week pair stop practice 2027-w01 ../no notes.md drafts -x; do get "$name" "dotfiles@$v1:readings/p.typ"; same "$name is not a name to save under" 1 $rc; done
+! ls -d "$HOME"/readings/{get,week,pair,stop,2027-w01} >/dev/null 2>&1 && ok "and nothing was made there" || fail "a refused name made a folder"
+say get; has "alone, it says how it is used" "get NAME REPOSITORY@COMMIT:PATH" "$(cat "$T/said")"
+mkdir "$HOME/readings/get"; echo "= Mine" >"$HOME/readings/get/reading.typ"; say get; has "a reading of mine named get is said, not hidden" "mv ~/readings/get ~/readings/NAME" "$(cat "$T/said")"
+say p; same "what was saved opens" "0 $page/" "$(cat "$T/done") $(tail -1 "$T/said")"; say stop
+rm -r "$HOME"/readings/{p,by-*,race,blank,get,linked,during}
+
 tmux new-window -d -t mine: -n squatter "exec python3 -m http.server --bind 127.0.0.1 $READING_PAGE_PORT 2>/dev/null || exec nc -l 127.0.0.1 $READING_PAGE_PORT"; sleep 1.5
 if ! (exec 8<>"/dev/tcp/127.0.0.1/$READING_PAGE_PORT") 2>/dev/null; then echo "skip  no python3 or nc to hold the port"; else
   say third; same "a port someone else holds is said, not fought over" 1 "$(cat "$T/done")"

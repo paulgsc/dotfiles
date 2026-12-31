@@ -2,6 +2,7 @@
 #
 #   reading          list my readings
 #   reading NAME     open one, or make it from template.typ
+#   reading get NAME REPOSITORY@COMMIT:PATH   save one from GitHub, unless it is here
 #   reading practice seven steps to learn the note keys
 #   reading week     this week of Rust Rounds, from home
 #   reading pair     lets this machine ask home for weeks, and tell it what was worked
@@ -53,11 +54,18 @@ read -r _
 """
 # The only repositories a link may open, each checked out at ~/dev/<name>.
 REPOS = ("some-ui", "server")
+# What `reading get` may bring from: my public repositories, and the checkout that keeps each
+# one's versions. dotfiles isn't checked out there, so its versions sit beside server's own,
+# where a page's links find them as `server`.
+SOURCES = {"some-ui": "some-ui", "server": "server", "dotfiles": "server"}
+# Each part of the path starts with a letter or a digit: no "..", no option.
+SOURCE = re.compile(r"([a-z-]+)@([0-9a-f]{40}):((?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*\.typ)")
 # Fixed, because the ssh config forwards them. The variables are for tests.
 PAGE = int(os.environ.get("READING_PAGE_PORT", "3143"))
 OPENER = int(os.environ.get("READING_OPENER_PORT", "3142"))
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-USAGE = "usage: reading [NAME | week | pair | stop]"
+COMMANDS = ("get", "week", "pair", "stop", "practice")
+USAGE = "usage: reading [NAME | get NAME REPOSITORY@COMMIT:PATH | week | pair | stop]"
 
 
 class Trouble(Exception):
@@ -241,11 +249,99 @@ def draw(source):
         raise Trouble(f"this week can't be drawn: {why[1] if why else 'Typst said nothing'}")
 
 
-def open_one(name):
+def check_name(name):
     if not NAME.fullmatch(name):
         raise Trouble("a name is letters, digits, dots, dashes and underscores")
     if name.startswith("notes.md") or name == "drafts":
         raise Trouble(f"~/readings/{name} is where notes are kept. Pick another name")
+
+
+def blank(name):
+    """What `reading NAME` starts a new reading from."""
+    return TEMPLATE.read_text().replace("@NAME@", name).encode()
+
+
+def get(name, asked):
+    """Saves a page of mine from GitHub under that name. The first write wins: one that is here stays as it is."""
+    check_name(name)
+    if name in COMMANDS or desk.WEEK.fullmatch(name):
+        raise Trouble(f"`reading {name}` has a meaning of its own. Pick another name")
+    source = SOURCE.fullmatch(asked)
+    if not source or source[1] not in SOURCES:
+        raise Trouble(f"a page is named REPOSITORY@COMMIT:PATH, with one of {', '.join(SOURCES)}, all 40 digits of the commit, and a path to a .typ file. Nothing was saved")
+    repo, commit, path = source.groups()
+    page = READINGS / name / "reading.typ"
+    shown = f"~/{page.relative_to(HOME)}"
+    if not os.path.lexists(page):
+        text = bring(repo, commit, path)
+        try:
+            saved = desk.write(page, text, 0o644, over=False)
+        except OSError as error:
+            raise Trouble(f"couldn't save {shown} ({error.strerror}), so nothing was saved. ~/readings/{name} has to be a folder you can write in, on a disk with room") from None
+        if saved:
+            print(f"Saved: {shown}\nTo open it, inside tmux: reading {name}")
+            return
+    print(f"Already there, and nothing changed: {shown}")
+    try:
+        here = page.read_bytes() if page.is_file() else None
+    except OSError:
+        here = None
+    if here is None:
+        print("It isn't a file that can be read, though. Look at what it is, or get this page under another name.")
+        return
+    if here == blank(name):
+        print("It is the blank page `reading` starts one from. To make room for this one, remove it, then run the same command again:")
+        print(f"  rm {shown}")
+    elif here != kept_version(repo, commit, path):
+        print("It may not be the version you asked for. To have that one too, get it under another name.")
+    print(f"To open it, inside tmux: reading {name}")
+
+
+def kept_version(repo, commit, path):
+    """The page at that version if it is on this machine already, or None."""
+    try:
+        return blob(SOURCES[repo], commit, path) if have(SOURCES[repo], commit) else None
+    except Trouble:
+        return None
+
+
+def bring(repo, commit, path):
+    """The page's bytes. GitHub gives out a fork's commits under my name too, so only what is on the main branch counts."""
+    store = SOURCES[repo]
+    checkout = HOME / "dev" / store
+    top = git(store, "rev-parse", "--show-toplevel")  # not a repository it only sits in
+    if top.returncode or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(checkout):
+        if os.path.lexists(checkout):
+            raise Trouble(f"git can't use ~/dev/{store} as a checkout, and versions of {repo} are kept there. Nothing was saved. To see why: git -C ~/dev/{store} status")
+        raise Trouble(f"there is no ~/dev/{store}, and versions of {repo} are kept there. Nothing was saved. To make it: git clone {address(store)} ~/dev/{store}")
+    main = git(store, "ls-remote", address(repo), "HEAD", timeout=30).stdout.decode()[:40]
+    if not re.fullmatch("[0-9a-f]{40}", main):
+        raise Trouble("couldn't reach GitHub, so nothing was saved. Run the same command again once it can be reached")
+    if fetch_missing(store, [main, commit], [repo]):
+        raise Trouble(f"couldn't get that version of {repo}, so nothing was saved. Run the same command again. If it still fails, check that it was copied whole")
+    if git(store, "merge-base", "--is-ancestor", commit, main).returncode:
+        if repo == store and git(store, "rev-parse", "--is-shallow-repository").stdout == b"true\n":
+            raise Trouble(f"~/dev/{store} holds only part of its history, so that version couldn't be checked, and nothing was saved. To bring the rest: git -C ~/dev/{store} fetch --unshallow")
+        raise Trouble(f"that version isn't on the main branch of {repo}, so nothing was saved. Ask for the commit it was merged as")
+    try:
+        text = blob(store, commit, path)
+    except Trouble as trouble:
+        raise Trouble(f"{trouble}, so nothing was saved. Run the same command again. If it still fails, see what git says: git -C ~/dev/{store} show {commit}:{path}") from None
+    if text is None:
+        raise Trouble(f"{repo} has no file {path} at that version, so nothing was saved. Check the path")
+    return text
+
+
+def begin(source, page):
+    """A new reading's page, unless one came meanwhile: a `reading get` may have just saved it."""
+    if desk.write(source, page, 0o644, over=False):
+        print(f"New reading: ~/{source.relative_to(HOME)}")
+    elif not source.exists():
+        raise Trouble(f"~/{source.relative_to(HOME)} is a link to nothing. Remove it, or make what it points to")
+
+
+def open_one(name):
+    check_name(name)
     if not os.environ.get("TMUX"):
         raise Trouble("run this inside tmux")
     pane = os.environ.get("TMUX_PANE")
@@ -263,10 +359,7 @@ def open_one(name):
     if not source.exists():
         if week_name and not week:
             raise Trouble(f"the week {name} isn't on this machine")
-        source.parent.mkdir(parents=True, exist_ok=True)
-        page = PRACTICE if name == "practice" else TEMPLATE
-        source.write_text((WEEK if week else page).read_text().replace("@NAME@", name))
-        print(f"New reading: ~/{source.relative_to(HOME)}")
+        begin(source, WEEK.read_bytes() if week else PRACTICE.read_bytes() if name == "practice" else blank(name))
 
     if week:
         draw_week(source)
@@ -304,8 +397,8 @@ def open_one(name):
 
 def git(repo, *args, timeout=60):
     quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    # No housekeeping: these are my working checkouts, and a click only reads them.
-    argv = ["git", "-C", str(HOME / "dev" / repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
+    # No housekeeping and no hooks: these are my working checkouts, and a click only reads them.
+    argv = ["git", "-C", str(HOME / "dev" / repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=/dev/null", *args]
     try:
         return subprocess.run(argv, capture_output=True, timeout=timeout, env=quiet)
     except subprocess.TimeoutExpired:
@@ -316,24 +409,46 @@ def have(repo, commit):
     return git(repo, "cat-file", "-e", commit + "^{commit}").returncode == 0
 
 
-def fetch(repo, commits, until):
-    """Over https whatever origin says: tmux has no ssh agent. No branch or tag moves."""
-    url = f"https://github.com/paulgsc/{repo}.git"
-    git(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", url, *commits, timeout=max(1, until - time.monotonic()))
+def address(repo):
+    """Over https whatever origin says: tmux has no ssh agent."""
+    return f"https://github.com/paulgsc/{repo}.git"
 
 
-def fetch_missing(repo, commits):
-    """The commits that still aren't here after trying for half a minute."""
+def fetch(store, repo, commits, until):
+    """From repo into the checkout `store`. No branch or tag moves."""
+    git(store, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", address(repo), *commits, timeout=max(1, until - time.monotonic()))
+
+
+def fetch_missing(store, commits, repos=None):
+    """The commits that still aren't in the checkout after trying for half a minute.
+
+    From every repository whose versions are kept there, unless told which: nothing holds
+    dotfiles' versions in server's checkout, so git may clear them away and they come again.
+    """
     until = time.monotonic() + 30
-    missing = [commit for commit in commits if not have(repo, commit)]
-    if missing:
-        fetch(repo, missing, until)  # all or nothing, so then one by one
-        missing = [commit for commit in missing if not have(repo, commit)]
-        for commit in missing if len(commits) > 1 else ():
-            if time.monotonic() < until:
-                fetch(repo, [commit], until)
-        missing = [commit for commit in missing if not have(repo, commit)]
-    return [f"{repo} {commit[:10]}" for commit in missing]
+    missing = [commit for commit in commits if not have(store, commit)]
+    for repo in repos or [each for each, kept_in in SOURCES.items() if kept_in == store]:
+        if missing:
+            several = len(missing) > 1
+            fetch(store, repo, missing, until)  # all or nothing, so then one by one
+            missing = [commit for commit in missing if not have(store, commit)]
+            for commit in missing if several else ():
+                if time.monotonic() < until:
+                    fetch(store, repo, [commit], until)
+            missing = [commit for commit in missing if not have(store, commit)]
+    return [f"{store} {commit[:10]}" for commit in missing]
+
+
+def blob(store, commit, path):
+    """An ordinary file's bytes at a version, or None if it has none there: a folder, submodule or symlink isn't one."""
+    # One row, "mode type id<tab>path".
+    row = git(store, "ls-tree", "-z", commit, "--", path)
+    if row.returncode == 0 and not re.fullmatch(r"100\d+ blob [0-9a-f]+\t" + re.escape(path) + "\0", row.stdout.decode(errors="replace")):
+        return None
+    found = git(store, "cat-file", "blob", f"{commit}:{path}")
+    if row.returncode or found.returncode:
+        raise Trouble(f"couldn't read {path} from ~/dev/{store}")
+    return found.stdout
 
 
 def linked_commits(source):
@@ -532,14 +647,7 @@ def show_exercise(click, exercise, session, tag):
         else:
             try:
                 folder = desk_folder(f"{tag}-{which}")
-                with tempfile.NamedTemporaryFile("w", dir=folder, prefix=".main.") as part:
-                    part.write(program)
-                    part.flush()
-                    os.chmod(part.name, 0o644)
-                    try:
-                        os.link(part.name, folder / "main.rs")  # whole, and never over one already there
-                    except FileExistsError:
-                        pass
+                desk.write(folder / "main.rs", program.encode(), 0o644, over=False)
             except (OSError, shutil.Error) as error:
                 raise Trouble(f"couldn't make the exercise's folder: {error}") from None
             pane = new_pane(session, which, tag, ["/bin/sh", "-c", HELD_OPEN, "sh", str(folder), *SCRATCH], noted(tag, which, program), front=True)
@@ -554,14 +662,9 @@ def show_code(click, code, session, tag):
     repo, at, path, line = code.repo, code.at, code.file, code.line
     if fetch_missing(repo, [at]):
         return 404, f"couldn't get that version of {repo}"
-    # One row, "mode type id<tab>path": an ordinary file, not a folder, submodule or symlink.
-    row = git(repo, "ls-tree", "-z", at, "--", path).stdout.decode(errors="replace")
-    if not re.fullmatch(r"100\d+ blob [0-9a-f]+\t" + re.escape(path) + "\0", row):
+    text = blob(repo, at, path)
+    if text is None:
         return 404, "no such file at that version"
-    found = git(repo, "cat-file", "blob", f"{at}:{path}")
-    if found.returncode:
-        return 500, "couldn't read that file"
-    text = found.stdout
     kept = KEPT / repo / at / path
     if not kept.is_file() or kept.read_bytes() != text:
         kept.parent.mkdir(parents=True, exist_ok=True)
@@ -667,7 +770,7 @@ def serve(name, session):
 def main(args):
     if args[:1] == ["_serve"] and len(args) == 3:
         return serve(*args[1:])
-    if args in (["pair"], ["week"]) and (READINGS / args[0] / "reading.typ").exists():
+    if args in (["pair"], ["week"], ["get"]) and (READINGS / args[0] / "reading.typ").exists():
         raise Trouble(f"`reading {args[0]}` is a command. Give your reading of that name another: mv ~/readings/{args[0]} ~/readings/NAME")
     if args == ["_send"]:
         return desk.send() if desk.TOKEN.exists() else None
@@ -675,7 +778,9 @@ def main(args):
         return print(desk.pair())
     if args and args[0] in ("-h", "--help"):
         return print(USAGE)
-    if len(args) > 1 or (args and args[0].startswith("-")):
+    if len(args) == 3 and args[0] == "get":
+        return get(*args[1:])
+    if args == ["get"] or len(args) > 1 or (args and args[0].startswith("-")):
         raise Trouble(USAGE)
     if not args:
         return list_all()

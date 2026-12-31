@@ -91,8 +91,8 @@ class Stay(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def write(path, data, mode=0o600):
-    """Whole or not at all."""
+def write(path, data, mode=0o600, over=True):
+    """Whole or not at all. With over=False the first write wins, and this says whether it was this one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as part:
         try:
@@ -100,10 +100,18 @@ def write(path, data, mode=0o600):
             part.write(data)
             part.flush()
             os.fsync(part.fileno())
-            os.replace(part.name, path)
+            if over:
+                os.replace(part.name, path)
+                return True
+            os.link(part.name, path)
+        except FileExistsError:
+            os.unlink(part.name)
+            return False
         except BaseException:
             os.unlink(part.name)
             raise
+        os.unlink(part.name)
+        return True
 
 
 def pair():

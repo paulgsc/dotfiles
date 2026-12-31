@@ -64,7 +64,7 @@ jobs:
       - name: reading opens, refuses and tidies up
         run: |
           nix build --out-link /tmp/reading .#reading
-          nix shell --inputs-from . nixpkgs#{curl,git,procps,python3,tmux,typst} -c bash pkgs/reading/test.sh /tmp/reading/bin/reading
+          nix shell --inputs-from . nixpkgs#{curl,git,procps,python3,tmux,typst,zsh} -c bash pkgs/reading/test.sh /tmp/reading/bin/reading
 
       # Eval-check: catches option type errors, undefined attrs, and assertion failures
       - name: nix flake check
