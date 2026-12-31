@@ -283,12 +283,14 @@ def get(name, asked):
             return
     print(f"Already there, and nothing changed: {shown}")
     try:
-        here = page.read_bytes()
-    except OSError as error:
-        print(f"It can't be opened, though ({error.strerror}). Look at what it is, or get this page under another name.")
+        here = page.read_bytes() if page.is_file() else None
+    except OSError:
+        here = None
+    if here is None:
+        print("It isn't a file that can be read, though. Look at what it is, or get this page under another name.")
         return
     if here == blank(name):
-        print("It is the blank page `reading` starts one from. To have this one instead, remove it, then run the same command again:")
+        print("It is the blank page `reading` starts one from. To make room for this one, remove it, then run the same command again:")
         print(f"  rm {shown}")
     elif here != kept_version(repo, commit, path):
         print("It may not be the version you asked for. To have that one too, get it under another name.")
@@ -306,8 +308,12 @@ def kept_version(repo, commit, path):
 def bring(repo, commit, path):
     """The page's bytes. GitHub gives out a fork's commits under my name too, so only what is on the main branch counts."""
     store = SOURCES[repo]
-    if not (HOME / "dev" / store / ".git").exists():
-        raise Trouble(f"~/dev/{store} isn't a checkout, and versions of {repo} are kept there. Nothing was saved. To make it: git clone {address(store)} ~/dev/{store}")
+    checkout = HOME / "dev" / store
+    top = git(store, "rev-parse", "--show-toplevel")  # not a repository it only sits in
+    if top.returncode or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(checkout):
+        if os.path.lexists(checkout):
+            raise Trouble(f"git can't use ~/dev/{store} as a checkout, and versions of {repo} are kept there. Nothing was saved. To see why: git -C ~/dev/{store} status")
+        raise Trouble(f"there is no ~/dev/{store}, and versions of {repo} are kept there. Nothing was saved. To make it: git clone {address(store)} ~/dev/{store}")
     main = git(store, "ls-remote", address(repo), "HEAD", timeout=30).stdout.decode()[:40]
     if not re.fullmatch("[0-9a-f]{40}", main):
         raise Trouble("couldn't reach GitHub, so nothing was saved. Run the same command again once it can be reached")
@@ -317,7 +323,10 @@ def bring(repo, commit, path):
         if repo == store and git(store, "rev-parse", "--is-shallow-repository").stdout == b"true\n":
             raise Trouble(f"~/dev/{store} holds only part of its history, so that version couldn't be checked, and nothing was saved. To bring the rest: git -C ~/dev/{store} fetch --unshallow")
         raise Trouble(f"that version isn't on the main branch of {repo}, so nothing was saved. Ask for the commit it was merged as")
-    text = blob(store, commit, path)
+    try:
+        text = blob(store, commit, path)
+    except Trouble as trouble:
+        raise Trouble(f"{trouble}, so nothing was saved. Run the same command again. If it still fails, see what git says: git -C ~/dev/{store} show {commit}:{path}") from None
     if text is None:
         raise Trouble(f"{repo} has no file {path} at that version, so nothing was saved. Check the path")
     return text

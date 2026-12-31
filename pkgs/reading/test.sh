@@ -253,6 +253,7 @@ v1=$(git -C "$far" rev-parse HEAD)
 git -C "$far" checkout -q main
 state() { git -C "$HOME/dev/server" show-ref; git -C "$HOME/dev/server" status --short; ls -A "$HOME/dev/server/.git"; cat "$HOME/dev/server/.git/FETCH_HEAD" 2>/dev/null || true; }
 get() { rc=0; (unset TMUX TMUX_PANE; "$reading" get "$@") >"$T/said" 2>&1 || rc=$?; }
+printf '#!/bin/sh\ntouch "%s/hooked"\n' "$T" >"$HOME/dev/server/.git/hooks/reference-transaction"; chmod +x "$HOME/dev/server/.git/hooks/reference-transaction"
 before=$(state); panes=$(windows)
 mv "$far" "$far.away"; get p "dotfiles@$v1:readings/p.typ"; same "with GitHub away, get fails" 1 $rc
 has "and says so, and what to do" "couldn't reach GitHub, so nothing was saved. Run the same command again" "$(cat "$T/said")"; mv "$far.away" "$far"
@@ -262,6 +263,7 @@ same "it is the version's own bytes" "$(page_of one | sha256sum)" "$(sha256sum <
 has "and names the command that opens it" "reading p" "$(tail -1 "$T/said")"
 same "it opened nothing" "$panes" "$(windows)"
 same "no branch, file or FETCH_HEAD of the checkout moved" "$before" "$(state)"
+[ ! -e "$T/hooked" ] && ok "and no hook of it ran" || fail "a hook ran"; rm "$HOME/dev/server/.git/hooks/reference-transaction"
 git -C "$HOME/dev/server" cat-file -e "$v1" && ok "the version is there for its links" || fail "version not kept"
 get p "dotfiles@$v1:readings/p.typ"; same "again, it changes nothing and says so" "0 Already there, and nothing changed: ~/readings/p/reading.typ" "$rc $(head -1 "$T/said")"
 hasnt "with no difference to tell of" "same as" "$(cat "$T/said")"
@@ -301,10 +303,12 @@ has "and get says it was there" "Already there" "$(cat "$T/said")"
 say blank; say stop; get blank "dotfiles@$v1:readings/p.typ"; has "over a blank page nobody touched, it says how to have this one" "rm ~/readings/blank/reading.typ" "$(cat "$T/said")"
 grep -q "$v1" "$HOME/readings/blank/reading.typ" && fail "overwritten" || ok "and leaves it"
 rm "$HOME/readings/blank/reading.typ"; ln -s nowhere "$HOME/readings/blank/reading.typ"; get blank "dotfiles@$v1:readings/p.typ"; same "a link to nowhere is theirs too" "0 nowhere" "$rc $(readlink "$HOME/readings/blank/reading.typ")"
-has "and is said not to open" "can't be opened" "$(cat "$T/said")"
+has "and is said not to open" "isn't a file that can be read" "$(cat "$T/said")"
 say blank; same "nor does opening it" 1 "$(cat "$T/done")"; has "which says why" "is a link to nothing" "$(cat "$T/said")"
+mkdir "$HOME/readings/pipe"; mkfifo "$HOME/readings/pipe/reading.typ"; rc=0; timeout 20 "$reading" get pipe "dotfiles@$v1:readings/p.typ" >"$T/said" 2>&1 || rc=$?; same "a pipe there isn't waited for" 0 $rc; rm -r "$HOME/readings/pipe"
 echo x >"$HOME/readings/file"; get file "dotfiles@$v1:readings/p.typ"; same "a file where the folder goes stops it" "1 x" "$rc $(cat "$HOME/readings/file")"; has "with what to do" "has to be a folder" "$(cat "$T/said")"; rm "$HOME/readings/file"
 mv "$HOME/dev/server" "$HOME/dev/away"; get no "dotfiles@$v1:readings/p.typ"; same "with no checkout to keep versions in, it fails" 1 $rc; has "and gives the command that makes one" "git clone https://github.com/paulgsc/server.git ~/dev/server" "$(cat "$T/said")"
+git init -q "$HOME/dev"; mkdir "$HOME/dev/server"; get no "dotfiles@$v1:readings/p.typ"; has "a folder inside another repository isn't one" "git can't use ~/dev/server as a checkout" "$(cat "$T/said")"; rm -rf "$HOME/dev/.git" "$HOME/dev/server"
 git clone -q --depth 1 "file://$T/far/server.git" "$HOME/dev/server"; get no "server@$(git -C "$T/far/server.git" rev-parse HEAD~1):src/a.typ"; has "a checkout with half its history is said" "fetch --unshallow" "$(cat "$T/said")"
 rm -rf "$HOME/dev/server"; mv "$HOME/dev/away" "$HOME/dev/server"
 refused() { get "$2" "$3"; [ $rc = 1 ] && [ ! -e "$HOME/readings/no" ] && ok "refused: $1" || fail "not refused: $1"; }
