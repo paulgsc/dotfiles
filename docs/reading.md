@@ -40,9 +40,12 @@ opens in another. An empty note window, and a shell opened inside Vim with `:ter
 
 Notes are in `~/readings/notes.md`, and are never in this repository. Nor are your readings,
 but for one written here, `readings/desk.typ`: what the desk program would run on this machine.
-Nothing installs it. If a note's window dies before `:x`, the next code window you open puts
-what you had typed among the notes. If a window dies while you're editing `:Notes` itself, the
-next `reading NAME` says how to get that text back.
+Nothing installs it. Its links to this repository need these commits in `~/dev/server`, so
+copying the file alone isn't enough: the line that brings it fetches them there.
+
+If a note's window dies before `:x`, the next code window you open puts what you had typed
+among the notes. If a window dies while you're editing `:Notes` itself, the next `reading NAME`
+says how to get that text back.
 
 ## In an exercise's window
 

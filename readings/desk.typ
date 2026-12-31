@@ -58,7 +58,7 @@ Your nightly upgrade installs whatever is on `main`: #nix("nixos/auto-upgrade/de
 
 It holds since dotfiles\#82. Before it, $A$ had one element, a timer that sends work home every five minutes. Its definition is still installed, and nothing starts it: #nix("home-manager/home.nix", 142). #read
 
-A machine that installed dotfiles\#81 without \#82 may still have the timer running. To check yours, `systemctl --user list-timers reading-send.timer` should list none. If it lists one, `systemctl --user stop reading-send.timer`. #untried
+A machine that installed dotfiles\#81 without \#82 may still have the timer running. To check yours, `systemctl --user list-timers reading-send.timer` should list none. If it lists one after an upgrade that includes \#82, `systemctl --user stop reading-send.timer` ends it. Before that upgrade, it starts again at your next login. #untried
 
 Everything else happens when you type or click:
 
@@ -67,13 +67,13 @@ Everything else happens when you type or click:
   table.header([*You*], [*It reads*], [*It writes*], [*It sends*]),
   [`reading pair`], [the code you type], [the token, #nix(D, 123)], [the code, to $H$, #nix(D, 114)],
   [opening any reading], [the page, the logs], [a copy of each file you open, in a cache], [the commits its links name, to GitHub, #nix(R, 322)],
-  [`reading week`, besides], [the token], [the week, if $H$'s is newer, #nix(D, 160), and its page], [the token and a week's name, to $H$],
-  [a click on an exercise], [the open page], [its folder, #nix(R, 534), and a line in its log, #nix(D, 197)], [nothing to $H$. Nix may download the scratchpad and Rust. The program may send anything],
+  [`reading week`, besides], [the token], [the week, if $H$'s is newer, #nix(D, 160), and its page. One you changed is kept beside it], [the token and a week's name, to $H$],
+  [a click on an exercise], [the open page], [its folder, #nix(R, 534) (an older one is moved out of the cache), and a line in its log, #nix(D, 197)], [nothing to $H$. Nix may download the scratchpad and Rust. The program may send anything],
   [a save in it], [its `main.rs`], [two lines in the log, #pad(116)], [nothing, but for what the program sends],
   [the timer, if on], [the logs, the token], [which stretches $H$ has, #nix(D, 310), or why it couldn't send], [stretches, to $H$, #nix(D, 303)],
 )
 
-An open reading listens on three ports of this machine only, until `reading stop`: #nix(R, 610). A click needs a random key, which another program of yours could read.
+An open reading listens on three ports of this machine only, until `reading stop`: #nix(R, 610). A click needs a random key. While a reading is open, any program on this machine, of any account, could read that key and use it to run that page's exercises.
 
 == 2. The weakest point: an exercise runs as you
 
@@ -121,7 +121,7 @@ Each exercise of a week has a log $L$, a sequence of lines: when it was opened, 
 
 Let $u$ be a line's uptime, the seconds since $M$ started. A *stretch* is a longest run of openings and runs, within one start of $M$, whose neighbours satisfy $u_(i+1) - u_i <= 600$. Its length is $u_"last" - u_"first"$. So the stretches are a function $S(L)$ of the log alone: #nix(D, 215).
 
-A stretch with no run of a changed file is not sent, #nix(D, 278). Time after your last save isn't counted, nor is a longer pause, so the total is at most the time you worked. Setting the clock changes no length, and no stretch crosses a restart. #tested
+Opening an exercise runs it once. If its file is unchanged, that run isn't counted, and a stretch with no other run is not sent, #nix(D, 278). Time after your last save isn't counted, nor is a pause over ten minutes. A shorter pause is, even if you were away, and two exercises worked in turn can count the same minutes. So a length is an estimate of your work, not a limit on it. #read Setting the clock changes no length, and no stretch crosses a restart. #tested
 
 #law[
   *The prefix law.* If a stretch $s in S(L)$ is over, then $s in S(L dot x)$, unchanged, for every later addition $x$.
@@ -129,9 +129,9 @@ A stretch with no run of a changed file is not sent, #nix(D, 278). Time after yo
 
 *Why.* $s$ is called over once more than $600 + 60$ seconds passed since its last line, #nix(D, 212). A line added after that has $u - u_"last" > 600$, so it starts another stretch, #nix(D, 245). A result that arrives so late is ignored too, #nix(D, 237). #derived
 
-*Where it breaks.* Both cases are rare, and the added work is then lost to home:
-- A run takes its time, then writes its line. If over 60 seconds pass between, as when the machine is put to sleep in that moment, the line lands inside a stretch already over. 8 to 24 milliseconds were measured here.
-- An opening's line cut short, as by a full disk, with a run written on its end, is read as an opening. For a run's line this is guarded, #nix(D, 240). For an opening's it is not: a fault, found while checking this page.
+*Where it breaks.* Both cases are rare. If home was already told of the stretch, it keeps the first version, and the change never reaches it. #read
+- A run takes its time, then writes its line. If over 60 seconds pass between, as when the machine is put to sleep in that moment, the line lands inside a stretch already over. #derived On the throwaway setup, 8 to 24 milliseconds passed. #tested
+- An opening's line cut short, as by a full disk, with a run written on its end, is read as an opening. For a run's line this is guarded, #nix(D, 240). For an opening's it is not: a fault, found while checking this page. #read
 
 An exercise is "done" when a program changed from the page's own compiled and exited 0. An exercise's program can write to its log, so these numbers are a record for you, not proof.
 
@@ -143,7 +143,7 @@ A stretch's name is a function of the log's facts: $n(s) = "uuid5"("exercise", "
   *Idempotence.* Let $f_s$ be "send $s$" and $K$ what $H$ keeps. Then $f_s (f_s (K)) = f_s (K)$.
 ]
 
-By the prefix law the second sending is the same bytes under the same name, and $H$ keeps a name once: #home("crates/db/rust_round/src/desk.rs", 330). A stretch is marked as sent only after $H$ answers that it has it, #nix(D, 304). So a lost answer costs one repeat, never a double. #tested
+By the prefix law the second sending is the same bytes under the same name, and $H$ keeps a name once: #home("crates/db/rust_round/src/desk.rs", 330). A stretch is marked as sent only after $H$ answers that it has it, #nix(D, 304). So, where the prefix law holds, a lost answer costs one repeat, never a double. #tested
 
 #table(
   columns: (auto, 1fr),
@@ -171,10 +171,11 @@ The app's part is one panel, Settings, Account, Your desk. It shows the code, sa
 
 *To undo it:*
 + *Unpair in the app,* in a browser. Home removes the token's row, #home("crates/db/auth/src/repository.rs", 682), and the next request with it is refused. Signing out everywhere does the same.
-+ *Stop the timer* if you turned it on: `systemctl --user stop reading-send.timer`, and take its line out again.
++ *Stop the timer* if you turned it on: `systemctl --user stop reading-send.timer`, and take its line out again. Until an upgrade has installed that, it starts again at your next login.
 + *Delete the token's file* yourself: `rm ~/.local/state/reading/desk-token`. No command here does it. After step 1 it opens nothing.
 + *Delete the logs* if you want: `rm -r ~/.local/share/rr/log`. Work not yet sent goes with them.
-+ *To remove the desk's part,* revert dotfiles\#82, then \#81. Links and exercises stay, since they came earlier. *To remove all of it,* take `reading` out of your packages, #nix("home-manager/home.nix", 85). The next nightly upgrade does the rest.
++ *To remove the desk's part,* revert dotfiles\#82 and \#81 in one pull request: \#82's revert alone turns the timer on. Links and exercises stay, since they came earlier.
++ *To remove all of it,* run `reading stop`, do step 5, and take `reading` out of your packages, #nix("home-manager/home.nix", 85). The next nightly upgrade takes them out.
 
 None of this undoes what an exercise's program may have done (section 2).
 
