@@ -12,6 +12,7 @@ On the server, inside tmux:
 | --- | --- |
 | `reading` | lists your readings |
 | `reading NAME` | opens `~/readings/NAME/reading.typ`, or makes it from a template first |
+| `reading get NAME REPOSITORY@COMMIT:PATH` | saves a page from GitHub as `NAME`, unless it is here already. Opens nothing |
 | `reading week` | opens the newest week of Rust Rounds, from home |
 | `reading pair` | pairs this machine with home, once |
 | `reading practice` | seven steps, about five minutes, to learn the note keys below |
@@ -23,6 +24,31 @@ the page.
 
 Opening a second reading, or the same one again, closes the first one's windows. If a file
 in one of them has unsaved text, it says which and closes nothing.
+
+## Bring one from GitHub
+
+```
+reading get desk dotfiles@8645f1d8a5d8631eaf66cb75650fcaa3ca361f1e:readings/desk.typ
+reading desk
+```
+
+The first saves the page, the second opens it. `get` is safe to run again, and works outside tmux:
+
+- **The first write wins.** The page is saved only when `~/readings/NAME/reading.typ` isn't there,
+  whole or not at all, also when two run at once. It says `Saved`, or `Already there, and nothing
+  changed`. To take another version, remove or rename yours first.
+- **Only from `dotfiles`, `server` and `some-ui`** of this account, at a full commit that is on the
+  main branch. GitHub hands out a fork's commits under the same address, so those are refused.
+- **It runs and opens nothing.** Exercises on the page still run as you once you click them.
+- The version's commits go into the checkout at `~/dev/<repository>`, or, for `dotfiles`, into
+  `~/dev/server`, where the page's links look for them. No branch moves and no file there changes.
+- When it fails, nothing was saved, and it says what to do.
+
+`get`, `week`, `pair`, `stop` and `practice` can't be names to save under, nor can a week's. If you
+have a reading named `get` from before, `reading get` says so, with the `mv` that renames it.
+
+`reading NAME` still makes a blank page when there is none of that name, so run `get` first. If the
+blank one came first and is untouched, `get` leaves it and gives the `rm` that makes room.
 
 ## In a code window
 
@@ -38,10 +64,8 @@ opens in another. An empty note window, and a shell opened inside Vim with `:ter
 | `:NotesCopy` | puts the notes you haven't copied yet on the Windows clipboard. `:NotesCopy!` takes all of them |
 | `za` | folds the block that opens on this line, and unfolds it (any file in Vim, not only here) |
 
-Notes are in `~/readings/notes.md`, and are never in this repository. Nor are your readings,
-but for one written here, `readings/desk.typ`: what the desk program would run on this machine.
-Nothing installs it. Its links to this repository need these commits in `~/dev/server`, so
-copying the file alone isn't enough: the line that brings it fetches them there.
+Notes are in `~/readings/notes.md`, and are never in this repository. Nor are your readings, but
+for the few written here, in `readings/`. Nothing installs those: `reading get` brings one.
 
 If a note's window dies before `:x`, the next code window you open puts what you had typed
 among the notes. If a window dies while you're editing `:Notes` itself, the next `reading NAME`
