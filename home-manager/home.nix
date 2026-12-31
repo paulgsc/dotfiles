@@ -139,6 +139,8 @@
       };
     };
 
+    # Off: nothing starts it. The owner reads what it runs first (2026-12-31). To turn it
+    # on, add `Install = {WantedBy = ["timers.target"];};` here.
     timers.reading-send = {
       Unit = {Description = "Send measured exercise time home";};
       Timer = {
@@ -146,7 +148,6 @@
         # the condition above had skipped it.
         OnCalendar = "*:0/5";
       };
-      Install = {WantedBy = ["timers.target"];};
     };
 
     timers.hm-garbage-collector = {
