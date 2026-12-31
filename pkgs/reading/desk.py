@@ -239,8 +239,8 @@ def stretches(lines):
                 if ours and status == "0" and name == "main.rs" and sha not in given and up - ours.last <= QUIET:
                     ours.done = True
                 continue
-            elif what != "run" or len(rest) < 2:
-                continue
+            elif what != "run" or len(rest) < 2 or not re.fullmatch("[0-9a-f]{64}", rest[0]):
+                continue  # the last: its file was gone when it was to be read
         except (ValueError, IndexError):
             continue
         now = found[-1] if found else None

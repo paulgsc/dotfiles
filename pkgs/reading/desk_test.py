@@ -66,6 +66,8 @@ class Stretches(unittest.TestCase):
         # One that was done, only looked at again: nothing new is said of it.
         again = made(opened(0), run(1, GIVEN), run(50), ran(51, 50), opened(5000), run(5001), ran(5002, 5001))
         self.assertEqual(again, [("T0", 50, 1, True), ("T5000", 1, 0, False)])
+        # Nor is a run whose file was gone when it was to be read, which has no hash.
+        self.assertEqual(made(opened(0), run(1, ""), ran(2, 1, 1, sha=""), run(3, GIVEN)), [("T0", 3, 0, False)])
         # Changed while it was closed, or changed after opening: that is work.
         self.assertEqual(made(opened(0), run(1)), [("T0", 1, 1, False)])
         self.assertEqual(made(opened(0), run(1, GIVEN), run(99)), [("T0", 99, 1, False)])
