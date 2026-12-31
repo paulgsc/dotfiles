@@ -128,6 +128,9 @@ Home is told which exercise, when, for how long, how many runs, and whether it w
 what you typed. That is worked out from a log in `~/.local/share/rr/log`, which holds the times,
 each run's exit status and a hash of the file, and stays on this machine.
 
+The timer that tells home is off until the owner turns it on (`home-manager/home.nix`), so for
+now work stays on this machine. Once it is on:
+
 Every five minutes, `reading-send` (a user timer) tells home of work that is over, eleven minutes
 after the last thing you did there. What home hasn't answered that it has stays here and goes
 again. If it can't be told, opening a reading says how much waits and why, and
