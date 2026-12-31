@@ -221,7 +221,9 @@ def stretches(lines):
     found, given, seen, runs = [], set(), set(), {}
     just_opened = False
     for line in lines:
-        if not line.endswith("\n") or line.endswith(CUT):
+        # DSK1: a line cut short is no line, nor is one with the next written on its end. Each
+        # starts with its time, so a time further in shows that.
+        if not line.endswith("\n") or line.endswith(CUT) or TIME.search(line, 1):
             continue
         try:
             at, boot_id, up, what, *rest = line[:-1].split(" ")
@@ -237,8 +239,8 @@ def stretches(lines):
                 if ours and status == "0" and name == "main.rs" and sha not in given and up - ours.last <= QUIET:
                     ours.done = True
                 continue
-            elif what != "run" or not re.fullmatch("[0-9a-f]{64}", rest[0]) or TIME.search(rest[1]):
-                continue  # the last two: a line cut short, with the next one written on its end
+            elif what != "run" or len(rest) < 2 or not re.fullmatch("[0-9a-f]{64}", rest[0]):
+                continue  # the last: its file was gone when it was to be read
         except (ValueError, IndexError):
             continue
         now = found[-1] if found else None
